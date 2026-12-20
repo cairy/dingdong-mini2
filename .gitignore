@@ -5,8 +5,12 @@ dist/
 sdk/
 logs/
 
-# Third-party reference firmware repo (cloned separately)
+# Third-party tools, source repos, SDKs and firmware (downloaded separately)
+vendor/
 ref/
+
+# Device flash backups (raw NAND dumps, extracted partitions) - NEVER commit
+backups/
 
 # OS / editor noise
 .DS_Store

@@ -47,8 +47,8 @@ jobs:
       - name: Syntax-check build scripts
         run: |
           bash -n scripts/build-airplay.sh
-          sh -n deploy/install.sh
-          sh -n deploy/90-airplay.sh
+          sh -n deploy/airplay/install.sh
+          sh -n deploy/airplay/90-airplay.sh
           python3 -m py_compile scripts/collect-libs.py
 
       - name: Cross-compile Shairport Sync bundle

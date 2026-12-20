@@ -35,7 +35,7 @@ LIBGPGERROR_VERSION="${LIBGPGERROR_VERSION:-1.47}"
 LIBGCRYPT_VERSION="${LIBGCRYPT_VERSION:-1.10.3}"
 
 PREFIX=/usr/local
-# The device-side install path from deploy/install.sh; binaries get an RPATH here.
+# The device-side install path from deploy/airplay/install.sh; binaries get an RPATH here.
 DEVICE_LIBDIR="${DEVICE_LIBDIR:-/data/opt/shairport/lib}"
 
 log()  { printf '\n\033[1m=== %s ===\033[0m\n' "$*"; }
@@ -428,9 +428,9 @@ if [ -d "$SYSROOT/usr/share/alsa" ]; then
   cp -a "$SYSROOT/usr/share/alsa" "$BUNDLE/share/alsa"
 fi
 
-cp "$REPO_DIR/deploy/shairport-sync.conf" "$BUNDLE/etc/shairport-sync.conf"
-cp "$REPO_DIR/deploy/install.sh" "$BUNDLE/install.sh"
-cp "$REPO_DIR/deploy/90-airplay.sh" "$BUNDLE/boot.d/90-airplay.sh"
+cp "$REPO_DIR/deploy/airplay/shairport-sync.conf" "$BUNDLE/etc/shairport-sync.conf"
+cp "$REPO_DIR/deploy/airplay/install.sh" "$BUNDLE/install.sh"
+cp "$REPO_DIR/deploy/airplay/90-airplay.sh" "$BUNDLE/boot.d/90-airplay.sh"
 chmod 755 "$BUNDLE/install.sh" "$BUNDLE/boot.d/90-airplay.sh"
 
 # Collect every non-glibc shared library the binaries need.
