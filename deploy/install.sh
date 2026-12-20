@@ -1,0 +1,51 @@
+#!/bin/sh
+# On-device installer. Extract the release tarball anywhere on the (root) shell, e.g.:
+#
+#   tar -xzf dingdong-mini2-airplay-airplay2-5.8.2.tar.gz -C /data/opt
+#   /data/opt/dingdong-airplay/install.sh
+#
+set -eu
+
+HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+DEST=/data/opt/shairport
+CONF=/data/etc/shairport-sync.conf
+HOOK=/data/etc/boot.d/90-airplay.sh
+
+if [ "$(id -u)" != "0" ]; then
+    echo "Please run as root (this device normally logs in as root)." >&2
+    exit 1
+fi
+
+if [ ! -x "$HERE/bin/shairport-sync" ]; then
+    echo "Invalid bundle: $HERE/bin/shairport-sync not found" >&2
+    exit 1
+fi
+
+if [ "$HERE" != "$DEST" ]; then
+    rm -rf "$DEST"
+    mkdir -p /data/opt
+    cp -a "$HERE" "$DEST"
+fi
+
+mkdir -p "$DEST/log" "$DEST/run" /data/etc/boot.d
+chmod 755 "$DEST/bin/"* "$DEST/install.sh" "$DEST/boot.d/90-airplay.sh"
+
+if [ ! -f "$CONF" ]; then
+    cp "$DEST/etc/shairport-sync.conf" "$CONF"
+    chmod 644 "$CONF"
+    echo "Installed config: $CONF"
+else
+    cp "$DEST/etc/shairport-sync.conf" "$CONF.new"
+    echo "Kept existing $CONF (new sample saved as $CONF.new)"
+fi
+
+cp "$DEST/boot.d/90-airplay.sh" "$HOOK"
+chmod 755 "$HOOK"
+sync
+
+echo "Installed to $DEST"
+echo "Start now:   sh $HOOK"
+echo "Logs:        tail -f $DEST/log/shairport-sync.log"
+if [ -x "$DEST/bin/nqptp" ]; then
+    echo "NQPTP log:   tail -f $DEST/log/nqptp.log"
+fi

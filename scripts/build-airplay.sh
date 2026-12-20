@@ -1,0 +1,409 @@
+#!/usr/bin/env bash
+# Cross-build Shairport Sync (AirPlay 2 and/or classic AirPlay) for the
+# DingDong mini2 (MediaTek MT8516, Yocto Linux 4.4, glibc 2.26, aarch64).
+#
+# Outputs a self-contained bundle under dist/:
+#   dist/stage/dingdong-airplay/
+#   dist/dingdong-mini2-airplay-<mode>-<version>.tar.gz
+#
+# Intended to run on Ubuntu 22.04 (GitHub Actions) or any modern Linux host.
+# Required host tools (Ubuntu 22.04 package names):
+#   7z (p7zip-full), curl, tar, xz-utils, gcc/make (build-essential), cmake,
+#   python3, autoconf, automake, libtool, pkg-config, m4, flex, bison,
+#   gettext/autopoint, autoconf-archive, xxd, plistutil (libplist-utils).
+set -euo pipefail
+
+# ---------------------------------------------------------------- settings --
+MODE="${MODE:-airplay2}"                 # airplay2 | classic
+SDK_DIR="${SDK_DIR:-$HOME/sdk}"
+WORK_DIR="${WORK_DIR:-$PWD/build}"
+DIST_DIR="${DIST_DIR:-$PWD/dist}"
+CACHE_DIR="${CACHE_DIR:-$HOME/.cache/dingdong}"
+JOBS="${JOBS:-$(nproc)}"
+SCRIPT_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
+REPO_DIR="$(cd -- "$SCRIPT_DIR/.." && pwd)"
+
+TOOLCHAIN_URL="${TOOLCHAIN_URL:-https://cdn.iflyos.cn/docs/yocto_toolchain_7.3.7z}"
+SHAIRPORT_VERSION="${SHAIRPORT_VERSION:-5.8.2}"
+NQTPP_VERSION="${NQTPP_VERSION:-1.2.9}"
+POPT_VERSION="${POPT_VERSION:-1.19}"
+LIBCONFIG_VERSION="${LIBCONFIG_VERSION:-1.7.3}"
+SOXR_VERSION="${SOXR_VERSION:-0.1.3}"
+LIBSODIUM_VERSION="${LIBSODIUM_VERSION:-1.0.20}"
+LIBPLIST_VERSION="${LIBPLIST_VERSION:-2.6.0}"
+LIBGPGERROR_VERSION="${LIBGPGERROR_VERSION:-1.47}"
+LIBGCRYPT_VERSION="${LIBGCRYPT_VERSION:-1.10.3}"
+
+PREFIX=/usr/local
+# The device-side install path from deploy/install.sh; binaries get an RPATH here.
+DEVICE_LIBDIR="${DEVICE_LIBDIR:-/data/opt/shairport/lib}"
+
+log()  { printf '\n\033[1m=== %s ===\033[0m\n' "$*"; }
+warn() { printf 'WARNING: %s\n' "$*" >&2; }
+die()  { printf 'ERROR: %s\n' "$*" >&2; exit 1; }
+
+case "$MODE" in
+  airplay2|classic) ;;
+  *) die "MODE must be 'airplay2' or 'classic' (got: $MODE)" ;;
+esac
+
+for tool in 7z curl tar python3 gcc make cmake autoconf automake libtoolize \
+            pkg-config m4 flex bison xxd plistutil; do
+  command -v "$tool" >/dev/null 2>&1 || die "missing host tool: $tool"
+done
+
+mkdir -p "$WORK_DIR" "$DIST_DIR" "$CACHE_DIR"
+
+# Download (with cache) ------------------------------------------------
+# fetch <url> <dest-file>
+fetch() {
+  local url="$1" dest="$2"
+  if [ -s "$dest" ]; then
+    return 0
+  fi
+  mkdir -p "$(dirname "$dest")"
+  echo "Downloading $url" >&2
+  curl -fL --retry 3 --retry-delay 2 --connect-timeout 20 -m 1200 -o "$dest.part" "$url"
+  mv "$dest.part" "$dest"
+}
+
+# Download + extract to $WORK_DIR/src/<name> (strips top-level directory).
+# extract_src <name> <url> <archive-filename>
+extract_src() {
+  local name="$1" url="$2" archive="$CACHE_DIR/$3"
+  local dir="$WORK_DIR/src/$name"
+  fetch "$url" "$archive"
+  if [ ! -f "$dir/.extracted" ]; then
+    rm -rf "$dir"
+    mkdir -p "$dir"
+    tar -xf "$archive" -C "$dir" --strip-components=1
+    touch "$dir/.extracted"
+  fi
+  echo "$dir"
+}
+
+# Install the iFLYOS Yocto SDK if it is not already present ------------
+if [ ! -f "$SDK_DIR/environment-setup-aarch64-poky-linux" ]; then
+  log "Installing iFLYOS Yocto toolchain into $SDK_DIR"
+  TOOLCHAIN_7Z="$CACHE_DIR/yocto_toolchain_7.3.7z"
+  fetch "$TOOLCHAIN_URL" "$TOOLCHAIN_7Z"
+  tmpdir="$(mktemp -d)"
+  trap 'rm -rf "$tmpdir"' EXIT
+  7z x -y -o"$tmpdir" "$TOOLCHAIN_7Z" >/dev/null
+  sdk_sh="$tmpdir/oecore-x86_64-aarch64-toolchain-nodistro.0.sh"
+  [ -f "$sdk_sh" ] || die "SDK installer not found inside 7z archive"
+  mkdir -p "$SDK_DIR"
+  install_log="$WORK_DIR/sdk-install.log"
+  if ! (cd "$tmpdir" && sh "$sdk_sh" -y -d "$SDK_DIR" >"$install_log" 2>&1); then
+    tail -n 60 "$install_log" >&2 || true
+    die "toolchain installation failed (see $install_log)"
+  fi
+  rm -rf "$tmpdir"
+  trap - EXIT
+fi
+
+# Cross-compilation environment ----------------------------------------
+# shellcheck disable=SC1091
+unset LD_LIBRARY_PATH || true
+set +u
+. "$SDK_DIR/environment-setup-aarch64-poky-linux"
+set -u
+
+[ -n "${SDKTARGETSYSROOT:-}" ] || die "SDKTARGETSYSROOT not set by SDK environment"
+SYSROOT="$SDKTARGETSYSROOT"
+LOCAL="$SYSROOT$PREFIX"
+TARGET_HOST="${TARGET_PREFIX%-}"
+
+# The SDK prepends its own (old) autoconf/automake/pkg-config to PATH. Put the
+# host tools first and keep the SDK native tools available at the end so the
+# triplet-prefixed cross compiler and binutils are still found by name.
+SDK_NATIVE="$SDK_DIR/sysroots/x86_64-oesdk-linux"
+export PATH="/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin:$SDK_NATIVE/usr/bin:$SDK_NATIVE/usr/bin/aarch64-poky-linux"
+
+CROSS_GCC="$(command -v "${TARGET_PREFIX}gcc" || true)"
+CROSS_READELF="$(command -v "${TARGET_PREFIX}readelf" || true)"
+CROSS_STRIP="$(command -v "${TARGET_PREFIX}strip" || true)"
+[ -x "$CROSS_GCC" ] || die "cross gcc not found in PATH"
+[ -x "$CROSS_READELF" ] || die "cross readelf not found in PATH"
+[ -x "$CROSS_STRIP" ] || die "cross strip not found in PATH"
+
+# CC/CXX/AR/RANLIB/STRIP from environment-setup already include
+# --sysroot/$SYSROOT and the MT8516 cpu tuning. Rebuild the flags so every
+# package links with the right search paths and a device-side RPATH.
+export CC="$(command -v "${TARGET_PREFIX}gcc") -mcpu=cortex-a72.cortex-a53+crypto -mtune=cortex-a72.cortex-a53 --sysroot=$SYSROOT"
+export CXX="$(command -v "${TARGET_PREFIX}g++") -mcpu=cortex-a72.cortex-a53+crypto -mtune=cortex-a72.cortex-a53 --sysroot=$SYSROOT"
+export CC_FOR_BUILD=/usr/bin/gcc
+export CFLAGS="-O2 -pipe"
+export CXXFLAGS="-O2 -pipe"
+export CPPFLAGS="-I$LOCAL/include"
+export LDFLAGS="-Wl,-O1 -Wl,--hash-style=gnu -Wl,--as-needed -Wl,--disable-new-dtags -Wl,-rpath,$DEVICE_LIBDIR -Wl,-rpath-link,$LOCAL/lib -Wl,-rpath-link,$SYSROOT/usr/lib64 -Wl,-rpath-link,$SYSROOT/lib64 -L$LOCAL/lib -L$SYSROOT/usr/lib64 -L$SYSROOT/lib64 -L$SYSROOT/usr/lib -L$SYSROOT/lib"
+export PKG_CONFIG_SYSROOT_DIR="$SYSROOT"
+export PKG_CONFIG_LIBDIR="$LOCAL/lib/pkgconfig:$SYSROOT/usr/lib64/pkgconfig:$SYSROOT/usr/share/pkgconfig"
+unset PKG_CONFIG_PATH || true
+
+CROSS_CPU_FLAGS="-mcpu=cortex-a72.cortex-a53+crypto -mtune=cortex-a72.cortex-a53"
+
+log "Build configuration"
+echo "MODE=$MODE"
+echo "SDK_DIR=$SDK_DIR"
+echo "SYSROOT=$SYSROOT"
+echo "TARGET_HOST=$TARGET_HOST"
+echo "CROSS_GCC=$CROSS_GCC"
+"$CROSS_GCC" --version | head -n 1
+echo "JOBS=$JOBS"
+
+mkdir -p "$WORK_DIR/src" "$WORK_DIR/build" "$WORK_DIR/logs"
+
+# ------------------------------------------------------------------ deps --
+# Install all libraries into $SYSROOT/usr/local (shared libraries, bundled
+# into the final tarball; nothing is installed on the build host).
+
+build_popt() {
+  log "Building popt $POPT_VERSION"
+  local dir; dir="$(extract_src popt \
+    "https://github.com/rpm-software-management/popt/archive/refs/tags/popt-${POPT_VERSION}-release.tar.gz" \
+    "popt-${POPT_VERSION}.tar.gz")"
+  cd "$dir"
+  [ -x configure ] || ./autogen.sh
+  ./configure --host="$TARGET_HOST" --prefix="$PREFIX" --libdir="$PREFIX/lib" \
+    --disable-static --disable-nls >"$WORK_DIR/logs/popt-config.log" 2>&1 \
+    || { tail -n 40 "$WORK_DIR/logs/popt-config.log"; die "popt configure failed"; }
+  make -j"$JOBS" >"$WORK_DIR/logs/popt-build.log" 2>&1 \
+    || { tail -n 40 "$WORK_DIR/logs/popt-build.log"; die "popt build failed"; }
+  make install DESTDIR="$SYSROOT" >/dev/null
+}
+
+build_libconfig() {
+  log "Building libconfig $LIBCONFIG_VERSION"
+  local dir; dir="$(extract_src libconfig \
+    "https://github.com/hyperrealm/libconfig/archive/refs/tags/v${LIBCONFIG_VERSION}.tar.gz" \
+    "libconfig-${LIBCONFIG_VERSION}.tar.gz")"
+  cd "$dir"
+  [ -x configure ] || autoreconf -fi >"$WORK_DIR/logs/libconfig-autoreconf.log" 2>&1
+  ./configure --host="$TARGET_HOST" --prefix="$PREFIX" --libdir="$PREFIX/lib" \
+    --disable-static --disable-cxx --disable-doc --disable-examples --disable-tests \
+    >"$WORK_DIR/logs/libconfig-config.log" 2>&1 \
+    || { tail -n 40 "$WORK_DIR/logs/libconfig-config.log"; die "libconfig configure failed"; }
+  make -j"$JOBS" >"$WORK_DIR/logs/libconfig-build.log" 2>&1 \
+    || { tail -n 40 "$WORK_DIR/logs/libconfig-build.log"; die "libconfig build failed"; }
+  make install DESTDIR="$SYSROOT" >/dev/null
+}
+
+build_soxr() {
+  log "Building libsoxr $SOXR_VERSION"
+  local dir; dir="$(extract_src soxr \
+    "https://github.com/chirlu/soxr/archive/refs/tags/${SOXR_VERSION}.tar.gz" \
+    "soxr-${SOXR_VERSION}.tar.gz")"
+  local bdir="$WORK_DIR/build/soxr"
+  rm -rf "$bdir"
+  cmake -S "$dir" -B "$bdir" \
+    -DCMAKE_SYSTEM_NAME=Linux \
+    -DCMAKE_SYSTEM_PROCESSOR=aarch64 \
+    -DCMAKE_SYSROOT="$SYSROOT" \
+    -DCMAKE_C_COMPILER="$CROSS_GCC" \
+    -DCMAKE_C_FLAGS="-O2 $CROSS_CPU_FLAGS" \
+    -DCMAKE_SHARED_LINKER_FLAGS="$LDFLAGS" \
+    -DCMAKE_EXE_LINKER_FLAGS="$LDFLAGS" \
+    -DCMAKE_INSTALL_PREFIX="$PREFIX" \
+    -DCMAKE_INSTALL_LIBDIR=lib \
+    -DBUILD_SHARED_LIBS=ON \
+    -DBUILD_TESTS=OFF \
+    -DBUILD_EXAMPLES=OFF \
+    -DWITH_OPENMP=OFF \
+    -DWITH_LSR_BINDINGS=OFF \
+    >"$WORK_DIR/logs/soxr-config.log" 2>&1 \
+    || { tail -n 40 "$WORK_DIR/logs/soxr-config.log"; die "soxr cmake configure failed"; }
+  cmake --build "$bdir" -j "$JOBS" >"$WORK_DIR/logs/soxr-build.log" 2>&1 \
+    || { tail -n 40 "$WORK_DIR/logs/soxr-build.log"; die "soxr build failed"; }
+  DESTDIR="$SYSROOT" cmake --install "$bdir" >/dev/null
+}
+
+build_libsodium() {
+  log "Building libsodium $LIBSODIUM_VERSION"
+  local dir; dir="$(extract_src libsodium \
+    "https://github.com/jedisct1/libsodium/releases/download/${LIBSODIUM_VERSION}-RELEASE/libsodium-${LIBSODIUM_VERSION}.tar.gz" \
+    "libsodium-${LIBSODIUM_VERSION}.tar.gz")"
+  cd "$dir"
+  [ -x configure ] || ./configure
+  ./configure --host="$TARGET_HOST" --prefix="$PREFIX" --libdir="$PREFIX/lib" \
+    --disable-static >"$WORK_DIR/logs/libsodium-config.log" 2>&1 \
+    || { tail -n 40 "$WORK_DIR/logs/libsodium-config.log"; die "libsodium configure failed"; }
+  make -j"$JOBS" >"$WORK_DIR/logs/libsodium-build.log" 2>&1 \
+    || { tail -n 40 "$WORK_DIR/logs/libsodium-build.log"; die "libsodium build failed"; }
+  make install DESTDIR="$SYSROOT" >/dev/null
+}
+
+build_libplist() {
+  log "Building libplist $LIBPLIST_VERSION"
+  local dir; dir="$(extract_src libplist \
+    "https://github.com/libimobiledevice/libplist/releases/download/${LIBPLIST_VERSION}/libplist-${LIBPLIST_VERSION}.tar.bz2" \
+    "libplist-${LIBPLIST_VERSION}.tar.bz2")"
+  cd "$dir"
+  ./configure --host="$TARGET_HOST" --prefix="$PREFIX" --libdir="$PREFIX/lib" \
+    --disable-static --without-cython --without-tests --without-fuzzers --without-sanitizers \
+    >"$WORK_DIR/logs/libplist-config.log" 2>&1 \
+    || { tail -n 40 "$WORK_DIR/logs/libplist-config.log"; die "libplist configure failed"; }
+  make -j"$JOBS" >"$WORK_DIR/logs/libplist-build.log" 2>&1 \
+    || { tail -n 40 "$WORK_DIR/logs/libplist-build.log"; die "libplist build failed"; }
+  make install DESTDIR="$SYSROOT" >/dev/null
+}
+
+build_libgpg_error() {
+  log "Building libgpg-error $LIBGPGERROR_VERSION"
+  local dir; dir="$(extract_src libgpg-error \
+    "https://gnupg.org/ftp/gcrypt/libgpg-error/libgpg-error-${LIBGPGERROR_VERSION}.tar.bz2" \
+    "libgpg-error-${LIBGPGERROR_VERSION}.tar.bz2")"
+  cd "$dir"
+  ./configure --host="$TARGET_HOST" --prefix="$PREFIX" --libdir="$PREFIX/lib" \
+    --disable-static --disable-doc --disable-languages --disable-nls --disable-tests \
+    >"$WORK_DIR/logs/libgpg-error-config.log" 2>&1 \
+    || { tail -n 40 "$WORK_DIR/logs/libgpg-error-config.log"; die "libgpg-error configure failed"; }
+  make -j"$JOBS" >"$WORK_DIR/logs/libgpg-error-build.log" 2>&1 \
+    || { tail -n 40 "$WORK_DIR/logs/libgpg-error-build.log"; die "libgpg-error build failed"; }
+  make install DESTDIR="$SYSROOT" >/dev/null
+}
+
+build_libgcrypt() {
+  log "Building libgcrypt $LIBGCRYPT_VERSION"
+  local dir; dir="$(extract_src libgcrypt \
+    "https://gnupg.org/ftp/gcrypt/libgcrypt/libgcrypt-${LIBGCRYPT_VERSION}.tar.bz2" \
+    "libgcrypt-${LIBGCRYPT_VERSION}.tar.bz2")"
+  cd "$dir"
+  # Make libgcrypt's AM_PATH_GPG_ERROR find the just-installed gpgrt-config
+  # (gpg-error-config.in has non-relocatable /usr/local paths, gpgrt-config is
+  # relocatable and honours PKG_CONFIG_SYSROOT_DIR).
+  (
+    export PATH="$LOCAL/bin:$PATH"
+    export GPGRT_CONFIG="$LOCAL/bin/gpgrt-config"
+    ./configure --host="$TARGET_HOST" --prefix="$PREFIX" --libdir="$PREFIX/lib" \
+      --disable-static --disable-doc \
+      >"$WORK_DIR/logs/libgcrypt-config.log" 2>&1 \
+      || { tail -n 40 "$WORK_DIR/logs/libgcrypt-config.log"; die "libgcrypt configure failed"; }
+    make -j"$JOBS" >"$WORK_DIR/logs/libgcrypt-build.log" 2>&1 \
+      || { tail -n 40 "$WORK_DIR/logs/libgcrypt-build.log"; die "libgcrypt build failed"; }
+    make install DESTDIR="$SYSROOT" >/dev/null
+  )
+}
+
+build_nqptp() {
+  log "Building NQPTP $NQTPP_VERSION"
+  local dir; dir="$(extract_src nqptp \
+    "https://github.com/mikebrady/nqptp/archive/refs/tags/${NQTPP_VERSION}.tar.gz" \
+    "nqptp-${NQTPP_VERSION}.tar.gz")"
+  cd "$dir"
+  [ -x configure ] || autoreconf -fi >"$WORK_DIR/logs/nqptp-autoreconf.log" 2>&1
+  ./configure --host="$TARGET_HOST" --prefix="$PREFIX" --libdir="$PREFIX/lib" \
+    >"$WORK_DIR/logs/nqptp-config.log" 2>&1 \
+    || { tail -n 40 "$WORK_DIR/logs/nqptp-config.log"; die "nqptp configure failed"; }
+  make -j"$JOBS" >"$WORK_DIR/logs/nqptp-build.log" 2>&1 \
+    || { tail -n 40 "$WORK_DIR/logs/nqptp-build.log"; die "nqptp build failed"; }
+  make install DESTDIR="$SYSROOT" >/dev/null
+}
+
+build_popt
+build_libconfig
+build_soxr
+
+if [ "$MODE" = "airplay2" ]; then
+  build_libsodium
+  build_libplist
+  build_libgpg_error
+  build_libgcrypt
+fi
+
+# --------------------------------------------------------- shairport-sync --
+log "Building Shairport Sync $SHAIRPORT_VERSION ($MODE)"
+SRC_DIR="$(extract_src shairport-sync \
+  "https://github.com/mikebrady/shairport-sync/archive/refs/tags/${SHAIRPORT_VERSION}.tar.gz" \
+  "shairport-sync-${SHAIRPORT_VERSION}.tar.gz")"
+cd "$SRC_DIR"
+[ -x configure ] || autoreconf -fi >"$WORK_DIR/logs/shairport-autoreconf.log" 2>&1
+
+SHAIRPORT_ARGS=(
+  --host="$TARGET_HOST"
+  --prefix="$PREFIX"
+  --libdir="$PREFIX/lib"
+  --sysconfdir=/etc
+  --with-alsa
+  --with-soxr
+  --with-ssl=mbedtls
+  --with-tinysvcmdns
+  --with-ffmpeg
+)
+if [ "$MODE" = "airplay2" ]; then
+  SHAIRPORT_ARGS+=(--with-airplay-2)
+fi
+
+./configure "${SHAIRPORT_ARGS[@]}" >"$WORK_DIR/logs/shairport-config.log" 2>&1 \
+  || { tail -n 80 "$WORK_DIR/logs/shairport-config.log"; die "shairport-sync configure failed"; }
+make -j"$JOBS" >"$WORK_DIR/logs/shairport-build.log" 2>&1 \
+  || { tail -n 80 "$WORK_DIR/logs/shairport-build.log"; die "shairport-sync build failed"; }
+make install DESTDIR="$SYSROOT" >/dev/null
+
+if [ "$MODE" = "airplay2" ]; then
+  build_nqptp
+fi
+
+# --------------------------------------------------------------- bundle ----
+log "Assembling deployment bundle"
+STAGE="$DIST_DIR/stage"
+BUNDLE="$STAGE/dingdong-airplay"
+rm -rf "$STAGE"
+mkdir -p "$BUNDLE"/bin "$BUNDLE"/lib "$BUNDLE"/share "$BUNDLE"/etc "$BUNDLE"/boot.d
+
+install -m 755 "$LOCAL/bin/shairport-sync" "$BUNDLE/bin/shairport-sync"
+if [ "$MODE" = "airplay2" ]; then
+  install -m 755 "$LOCAL/bin/nqptp" "$BUNDLE/bin/nqptp"
+fi
+"$CROSS_STRIP" --strip-unneeded "$BUNDLE/bin/"*
+
+# ALSA configuration (needed if the device rootfs lacks /usr/share/alsa)
+if [ -d "$SYSROOT/usr/share/alsa" ]; then
+  cp -a "$SYSROOT/usr/share/alsa" "$BUNDLE/share/alsa"
+fi
+
+cp "$REPO_DIR/deploy/shairport-sync.conf" "$BUNDLE/etc/shairport-sync.conf"
+cp "$REPO_DIR/deploy/install.sh" "$BUNDLE/install.sh"
+cp "$REPO_DIR/deploy/90-airplay.sh" "$BUNDLE/boot.d/90-airplay.sh"
+chmod 755 "$BUNDLE/install.sh" "$BUNDLE/boot.d/90-airplay.sh"
+
+# Collect every non-glibc shared library the binaries need.
+python3 "$SCRIPT_DIR/collect-libs.py" \
+  --readelf "$CROSS_READELF" \
+  --sysroot "$SYSROOT" \
+  --local-lib "$LOCAL/lib" \
+  --out "$BUNDLE/lib" \
+  "$BUNDLE/bin/shairport-sync" $([ "$MODE" = "airplay2" ] && echo "$BUNDLE/bin/nqptp")
+
+# Strip bundled libraries (they are regular files, not symlinks).
+find "$BUNDLE/lib" -type f -name '*.so*' -exec "$CROSS_STRIP" --strip-unneeded {} + 2>/dev/null || true
+
+# Verify the interpreter path and record build info.
+INTERP="$("$CROSS_READELF" -l "$BUNDLE/bin/shairport-sync" | awk '/Requesting program interpreter/ {print $NF}' | tr -d ']')"
+echo "ELF interpreter: $INTERP"
+[ "$INTERP" = "/lib/ld-linux-aarch64.so.1" ] || warn "unexpected ELF interpreter: $INTERP"
+
+cat > "$BUNDLE/BUILD-INFO.txt" <<EOF
+mode=$MODE
+shairport_sync=$SHAIRPORT_VERSION
+nqptp=$([ "$MODE" = airplay2 ] && echo "$NQTPP_VERSION" || echo "not included")
+popt=$POPT_VERSION
+libconfig=$LIBCONFIG_VERSION
+libsoxr=$SOXR_VERSION
+libsodium=$([ "$MODE" = airplay2 ] && echo "$LIBSODIUM_VERSION" || echo "not included")
+libplist=$([ "$MODE" = airplay2 ] && echo "$LIBPLIST_VERSION" || echo "not included")
+libgpg_error=$([ "$MODE" = airplay2 ] && echo "$LIBGPGERROR_VERSION" || echo "not included")
+libgcrypt=$([ "$MODE" = airplay2 ] && echo "$LIBGCRYPT_VERSION" || echo "not included")
+sdk=$TOOLCHAIN_URL
+EOF
+
+# -------------------------------------------------------------- package ---
+NAME="dingdong-mini2-airplay-${MODE}-${SHAIRPORT_VERSION}"
+log "Packaging $NAME.tar.gz"
+tar -C "$STAGE" -czf "$DIST_DIR/$NAME.tar.gz" dingdong-airplay
+( cd "$DIST_DIR" && sha256sum "$NAME.tar.gz" > "$NAME.tar.gz.sha256" )
+
+log "Done"
+du -sh "$BUNDLE" "$DIST_DIR/$NAME.tar.gz"
+echo "Bundle: $BUNDLE"
+echo "Archive: $DIST_DIR/$NAME.tar.gz"

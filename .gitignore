@@ -1,0 +1,16 @@
+# Local scratch / downloaded dependencies
+.work/
+build/
+dist/
+sdk/
+logs/
+
+# Third-party reference firmware repo (cloned separately)
+ref/
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+*.swp
+__pycache__/
+*.pyc

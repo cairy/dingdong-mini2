@@ -1,0 +1,84 @@
+name: Build AirPlay receiver for DingDong mini2
+
+on:
+  push:
+    branches: [ main, master ]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build ${{ matrix.mode }}
+    runs-on: ubuntu-22.04
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        mode: [ airplay2, classic ]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install host build tools
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential autoconf automake libtool pkg-config \
+            gettext autopoint autoconf-archive flex bison \
+            p7zip-full xz-utils curl ca-certificates file cmake
+          # xxd moved to its own package in newer Ubuntu; fall back to vim-common.
+          sudo apt-get install -y --no-install-recommends xxd || \
+            sudo apt-get install -y --no-install-recommends vim-common
+          sudo apt-get install -y --no-install-recommends libplist-utils
+
+      - name: Cache Yocto toolchain and source tarballs
+        uses: actions/cache@v4
+        with:
+          path: ~/.cache/dingdong
+          key: dingdong-toolchain-${{ runner.os }}-yocto7.3.7-shairport5.8.2-v1
+
+      - name: Syntax-check build scripts
+        run: |
+          bash -n scripts/build-airplay.sh
+          sh -n deploy/install.sh
+          sh -n deploy/90-airplay.sh
+          python3 -m py_compile scripts/collect-libs.py
+
+      - name: Cross-compile Shairport Sync bundle
+        env:
+          MODE: ${{ matrix.mode }}
+          SDK_DIR: ${{ github.workspace }}/sdk
+        run: bash scripts/build-airplay.sh
+
+      - name: Show bundle contents
+        run: |
+          ls -lh dist/
+          tar -tzf dist/dingdong-mini2-airplay-${{ matrix.mode }}-*.tar.gz | sed -n '1,80p'
+
+      - name: Upload bundle artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dingdong-mini2-airplay-${{ matrix.mode }}
+          path: |
+            dist/dingdong-mini2-airplay-${{ matrix.mode }}-*.tar.gz
+            dist/dingdong-mini2-airplay-${{ matrix.mode }}-*.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 30
+
+      - name: Upload build logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-logs-${{ matrix.mode }}
+          path: |
+            build/logs/
+            build/sdk-install.log
+          if-no-files-found: ignore
+          retention-days: 7
