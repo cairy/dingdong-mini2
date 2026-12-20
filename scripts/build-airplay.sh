@@ -1,6 +1,8 @@
 #!/usr/bin/env bash
 # Cross-build Shairport Sync (AirPlay 2 and/or classic AirPlay) for the
-# DingDong mini2 (MediaTek MT8516, Yocto Linux 4.4, glibc 2.26, aarch64).
+# DingDong mini2 (MediaTek MT8516, Yocto Linux 4.4, device glibc 2.24, aarch64).
+# The iFLYOS SDK sysroot uses glibc 2.26, so that glibc runtime is bundled into
+# the release and launched through its own loader by 90-airplay.sh.
 #
 # Outputs a self-contained bundle under dist/:
 #   dist/stage/dingdong-airplay/
@@ -444,6 +446,30 @@ python3 "$SCRIPT_DIR/collect-libs.py" \
 # Strip bundled libraries (they are regular files, not symlinks).
 find "$BUNDLE/lib" -type f -name '*.so*' -exec "$CROSS_STRIP" --strip-unneeded {} + 2>/dev/null || true
 
+# Bundle the SDK's glibc 2.26 runtime. The device rootfs only has glibc 2.24,
+# which cannot satisfy the GLIBC_2.25 symbols used by libuuid/libgcrypt/etc.
+log "Bundling glibc 2.26 runtime from SDK sysroot"
+GLIBC_DIR="$SYSROOT/lib64"
+[ -f "$GLIBC_DIR/libc-2.26.so" ] || GLIBC_DIR="$SYSROOT/lib"
+for pair in \
+  ld-2.26.so:ld-2.26.so \
+  libc-2.26.so:libc.so.6 \
+  libm-2.26.so:libm.so.6 \
+  libpthread-2.26.so:libpthread.so.0 \
+  libdl-2.26.so:libdl.so.2 \
+  librt-2.26.so:librt.so.1 \
+  libresolv-2.26.so:libresolv.so.2 \
+  libutil-2.26.so:libutil.so.1 \
+  libanl-2.26.so:libanl.so.1 \
+  libnsl-2.26.so:libnsl.so.1 \
+  libnss_files-2.26.so:libnss_files.so.2 \
+  libnss_dns-2.26.so:libnss_dns.so.2; do
+  src="$GLIBC_DIR/${pair%%:*}"
+  dst="$BUNDLE/lib/${pair#*:}"
+  [ -f "$src" ] || die "missing SDK glibc file: $src"
+  install -m 755 "$src" "$dst"
+done
+
 # Verify the interpreter path and record build info.
 INTERP="$("$CROSS_READELF" -l "$BUNDLE/bin/shairport-sync" | awk '/Requesting program interpreter/ {print $NF}' | tr -d ']')"
 echo "ELF interpreter: $INTERP"
@@ -460,6 +486,7 @@ libsodium=$([ "$MODE" = airplay2 ] && echo "$LIBSODIUM_VERSION" || echo "not inc
 libplist=$([ "$MODE" = airplay2 ] && echo "$LIBPLIST_VERSION" || echo "not included")
 libgpg_error=$([ "$MODE" = airplay2 ] && echo "$LIBGPGERROR_VERSION" || echo "not included")
 libgcrypt=$([ "$MODE" = airplay2 ] && echo "$LIBGCRYPT_VERSION" || echo "not included")
+glibc=2.26-bundled (device rootfs 2.24)
 sdk=$TOOLCHAIN_URL
 EOF
 
