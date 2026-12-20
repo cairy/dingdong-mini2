@@ -55,7 +55,21 @@ jobs:
         env:
           MODE: ${{ matrix.mode }}
           SDK_DIR: ${{ github.workspace }}/sdk
-        run: bash scripts/build-airplay.sh
+        run: |
+          set -o pipefail
+          bash scripts/build-airplay.sh 2>&1 | tee build-step.log
+
+      - name: Publish failure diagnostics
+        if: failure()
+        run: |
+          [ -f build-step.log ] || exit 0
+          python3 - <<'PY'
+          lines = open('build-step.log', encoding='utf-8', errors='replace').read().splitlines()
+          lines = [ln.rstrip() for ln in lines if ln.strip()]
+          for ln in lines[-45:]:
+              msg = ln.replace('%', '%25').replace('\r', '')
+              print(f"::error title=build-diagnostic::{msg[:1000]}")
+          PY
 
       - name: Show bundle contents
         run: |
