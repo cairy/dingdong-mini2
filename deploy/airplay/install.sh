@@ -28,7 +28,7 @@ if [ "$HERE" != "$DEST" ]; then
 fi
 
 mkdir -p "$DEST/log" "$DEST/run" /data/etc/boot.d
-chmod 755 "$DEST/bin/"* "$DEST/lib/"* "$DEST/install.sh" "$DEST/boot.d/90-airplay.sh"
+chmod 755 "$DEST/bin/"* "$DEST/lib/"* "$DEST/install.sh" "$DEST/boot.d/"*.sh
 
 if [ ! -f "$CONF" ]; then
     cp "$DEST/etc/shairport-sync.conf" "$CONF"
@@ -39,8 +39,11 @@ else
     echo "Kept existing $CONF (new sample saved as $CONF.new)"
 fi
 
-cp "$DEST/boot.d/90-airplay.sh" "$HOOK"
-chmod 755 "$HOOK"
+for f in "$DEST/boot.d/"*.sh; do
+    base=$(basename "$f")
+    cp "$f" "/data/etc/boot.d/$base"
+    chmod 755 "/data/etc/boot.d/$base"
+done
 sync
 
 echo "Installed to $DEST"

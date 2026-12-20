@@ -497,7 +497,8 @@ fi
 cp "$REPO_DIR/deploy/airplay/shairport-sync.conf" "$BUNDLE/etc/shairport-sync.conf"
 cp "$REPO_DIR/deploy/airplay/install.sh" "$BUNDLE/install.sh"
 cp "$REPO_DIR/deploy/airplay/90-airplay.sh" "$BUNDLE/boot.d/90-airplay.sh"
-chmod 755 "$BUNDLE/install.sh" "$BUNDLE/boot.d/90-airplay.sh"
+cp "$REPO_DIR/deploy/airplay/10-time-sync.sh" "$BUNDLE/boot.d/10-time-sync.sh"
+chmod 755 "$BUNDLE/install.sh" "$BUNDLE/boot.d/"*.sh
 
 # Collect every non-glibc shared library the binaries need.
 python3 "$SCRIPT_DIR/collect-libs.py" \

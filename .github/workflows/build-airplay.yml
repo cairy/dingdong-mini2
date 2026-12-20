@@ -49,6 +49,7 @@ jobs:
           bash -n scripts/build-airplay.sh
           sh -n deploy/airplay/install.sh
           sh -n deploy/airplay/90-airplay.sh
+          sh -n deploy/airplay/10-time-sync.sh
           python3 -m py_compile scripts/collect-libs.py
 
       - name: Cross-compile Shairport Sync bundle

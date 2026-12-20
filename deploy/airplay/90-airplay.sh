@@ -8,6 +8,20 @@ LOGDIR="$BASE/log"
 RUNDIR="$BASE/run"
 LOADER="$BASE/lib/ld-2.26.so"
 
+rotate_log() {
+    f=$1
+    [ -f "$f" ] || return 0
+    size=$(wc -c < "$f" 2>/dev/null || echo 0)
+    [ "$size" -gt 524288 ] 2>/dev/null || return 0
+    tail -n 200 "$f" > "$f.tmp" 2>/dev/null && cat "$f.tmp" > "$f"
+    rm -f "$f.tmp"
+}
+
+rotate_logs() {
+    rotate_log "$LOGDIR/shairport-sync.log"
+    rotate_log "$LOGDIR/nqptp.log"
+}
+
 [ -x "$BASE/bin/shairport-sync" ] || exit 0
 mkdir -p "$LOGDIR" "$RUNDIR"
 
@@ -82,6 +96,33 @@ is_running() {
     return 1
 }
 
+watchdog_running() {
+    pidf="$RUNDIR/watchdog.pid"
+    [ -f "$pidf" ] || return 1
+    pid=$(cat "$pidf" 2>/dev/null)
+    [ -n "$pid" ] || return 1
+    kill -0 "$pid" 2>/dev/null || return 1
+    cmdline=$(tr '\0' ' ' <"/proc/$pid/cmdline" 2>/dev/null)
+    case "$cmdline" in
+        *"watchdog"*) return 0 ;;
+    esac
+    return 1
+}
+
+start_services() {
+    if [ -x "$BASE/bin/nqptp" ]; then
+        if ! is_running nqptp; then
+            run_bundled "$BASE/bin/nqptp" </dev/null >>"$LOGDIR/nqptp.log" 2>&1 &
+            echo $! > "$RUNDIR/nqptp.pid"
+            sleep 1
+        fi
+    fi
+    if ! is_running shairport-sync; then
+        run_bundled "$BASE/bin/shairport-sync" -c "$CONF" </dev/null >>"$LOGDIR/shairport-sync.log" 2>&1 &
+        echo $! > "$RUNDIR/shairport-sync.pid"
+    fi
+}
+
 # Only fall back to the bundled ALSA data if the rootfs has no ALSA config.
 if [ ! -f /usr/share/alsa/alsa.conf ] && [ -f "$BASE/share/alsa/alsa.conf" ]; then
     export ALSA_CONFIG_PATH="$BASE/share/alsa/alsa.conf"
@@ -92,18 +133,22 @@ if command -v iw >/dev/null 2>&1; then
     iw dev wlan0 set power_save off 2>/dev/null || true
 fi
 
-# NQPTP must be running before Shairport Sync in AirPlay 2 mode.
-if [ -x "$BASE/bin/nqptp" ]; then
-    if ! is_running nqptp; then
-        run_bundled "$BASE/bin/nqptp" </dev/null >>"$LOGDIR/nqptp.log" 2>&1 &
-        echo $! > "$RUNDIR/nqptp.pid"
-        sleep 1
-    fi
+if [ "$1" = "watchdog" ]; then
+    echo $$ > "$RUNDIR/watchdog.pid"
+    while :; do
+        sleep 30
+        rotate_logs
+        [ -x "$BASE/bin/shairport-sync" ] || continue
+        [ -f "$CONF" ] || continue
+        start_services
+    done
 fi
 
-if ! is_running shairport-sync; then
-    run_bundled "$BASE/bin/shairport-sync" -c "$CONF" </dev/null >>"$LOGDIR/shairport-sync.log" 2>&1 &
-    echo $! > "$RUNDIR/shairport-sync.pid"
+rotate_logs
+start_services
+
+if ! watchdog_running; then
+    /bin/sh "$0" watchdog </dev/null >/dev/null 2>&1 &
 fi
 
 exit 0
