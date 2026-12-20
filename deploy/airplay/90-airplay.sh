@@ -21,9 +21,9 @@ fi
 # glibc is never touched.
 run_bundled() {
     if [ -x "$LOADER" ]; then
-        "$LOADER" --library-path "$BASE/lib" "$@"
+        exec "$LOADER" --library-path "$BASE/lib" "$@"
     else
-        LD_LIBRARY_PATH="$BASE/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" "$@"
+        LD_LIBRARY_PATH="$BASE/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" exec "$@"
     fi
 }
 
