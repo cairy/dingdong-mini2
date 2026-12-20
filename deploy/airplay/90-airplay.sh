@@ -26,9 +26,16 @@ if [ ! -f "$CONF" ]; then
     exit 0
 fi
 
-# Enable the internal codec -> speaker amp path. These are the same mixer
-# settings the stock daemon applies in "Init Codec". Without them the DL1
-# playback DAI has no backend and ALSA returns EINVAL on hw params.
+# Enable the internal codec -> speaker amp path. This is the verified
+# sequence for this board (same as the stock daemon's "Init Codec" plus the
+# accdet speaker-mode switch). Without it the DL1 playback DAI has no backend
+# and ALSA returns EINVAL on hw params, or the external amp stays muted.
+if [ -e /dev/snd/pcmC0D0p ] || [ -e /dev/snd/ ]; then
+    for i in 1 2 3 4 5 6 7 8 9 10; do
+        [ -e /dev/snd/pcmC0D0p ] && break
+        sleep 1
+    done
+fi
 if command -v amixer >/dev/null 2>&1; then
     amixer -c 0 cset name='O03 I05 Switch' 1 >/dev/null 2>&1 || true
     amixer -c 0 cset name='O04 I06 Switch' 1 >/dev/null 2>&1 || true
@@ -37,6 +44,16 @@ if command -v amixer >/dev/null 2>&1; then
     amixer -c 0 cset name='HP Ext Amp Switch' 1 >/dev/null 2>&1 || true
     amixer -c 0 cset name='O05 I05 Switch' 1 >/dev/null 2>&1 || true
     amixer -c 0 cset name='O06 I06 Switch' 1 >/dev/null 2>&1 || true
+    amixer -c 0 cset name='Codec_DL_Switch' 1 >/dev/null 2>&1 || true
+    amixer -c 0 cset name='Master Volume' 100 >/dev/null 2>&1 || true
+    amixer -c 0 cset name='Master Switch' 1 >/dev/null 2>&1 || true
+    amixer -c 0 cset name='DAC Master Volume' 30 >/dev/null 2>&1 || true
+fi
+# Speaker mode: accdet switch drives the amp enable GPIOs (pin2 high / pin3 low).
+if [ -w /sys/class/accdet/accdet/switch_attrs/switch_control ]; then
+    echo 1 > /sys/class/accdet/accdet/switch_attrs/switch_control 2>/dev/null || true
+fi
+if command -v amixer >/dev/null 2>&1; then
     amixer -c 0 cset name='Audio Amp Playback Volume' 2 >/dev/null 2>&1 || true
 fi
 
