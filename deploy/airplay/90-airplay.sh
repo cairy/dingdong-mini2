@@ -26,6 +26,20 @@ if [ ! -f "$CONF" ]; then
     exit 0
 fi
 
+# Enable the internal codec -> speaker amp path. These are the same mixer
+# settings the stock daemon applies in "Init Codec". Without them the DL1
+# playback DAI has no backend and ALSA returns EINVAL on hw params.
+if command -v amixer >/dev/null 2>&1; then
+    amixer -c 0 cset name='O03 I05 Switch' 1 >/dev/null 2>&1 || true
+    amixer -c 0 cset name='O04 I06 Switch' 1 >/dev/null 2>&1 || true
+    amixer -c 0 cset name='INT ADDA O03_O04 Switch' 1 >/dev/null 2>&1 || true
+    amixer -c 0 cset name='HPOUT Mux' AUDIO_AMP >/dev/null 2>&1 || true
+    amixer -c 0 cset name='HP Ext Amp Switch' 1 >/dev/null 2>&1 || true
+    amixer -c 0 cset name='O05 I05 Switch' 1 >/dev/null 2>&1 || true
+    amixer -c 0 cset name='O06 I06 Switch' 1 >/dev/null 2>&1 || true
+    amixer -c 0 cset name='Audio Amp Playback Volume' 2 >/dev/null 2>&1 || true
+fi
+
 # The device rootfs has glibc 2.24, while the bundle is built against the
 # SDK's glibc 2.26. Run through the bundled loader/library path so the host
 # glibc is never touched.
