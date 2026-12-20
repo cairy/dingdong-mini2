@@ -56,6 +56,8 @@ mkdir -p "$WORK_DIR" "$DIST_DIR" "$CACHE_DIR"
 
 # Download (with cache) ------------------------------------------------
 # fetch <url> <dest-file>
+# Resumable download: the iFLYOS CDN occasionally drops long transfers, so
+# retry from the partial file (Range requests are supported by the CDN).
 fetch() {
   local url="$1" dest="$2"
   if [ -s "$dest" ]; then
@@ -63,8 +65,23 @@ fetch() {
   fi
   mkdir -p "$(dirname "$dest")"
   echo "Downloading $url" >&2
-  curl -fL --retry 3 --retry-delay 2 --connect-timeout 20 -m 1200 -o "$dest.part" "$url"
-  mv "$dest.part" "$dest"
+  local attempt rc bytes resume
+  for attempt in 1 2 3 4 5; do
+    resume=()
+    [ -s "$dest.part" ] && resume=(-C -)
+    rc=0
+    curl -fsSL --no-progress-meter --connect-timeout 20 -m 1200 \
+      --speed-time 120 --speed-limit 1024 "${resume[@]}" -o "$dest.part" "$url" || rc=$?
+    if [ "$rc" -eq 0 ]; then
+      mv "$dest.part" "$dest"
+      return 0
+    fi
+    if [ -f "$dest.part" ]; then bytes=$(wc -c < "$dest.part" | tr -d ' '); else bytes=0; fi
+    echo "Download attempt $attempt/5 failed (curl exit $rc, $bytes bytes so far); retrying..." >&2
+    sleep 3
+  done
+  echo "ERROR: failed to download $url after 5 attempts" >&2
+  return 1
 }
 
 # Download + extract to $WORK_DIR/src/<name> (strips top-level directory).

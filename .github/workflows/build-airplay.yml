@@ -64,9 +64,11 @@ jobs:
         run: |
           [ -f build-step.log ] || exit 0
           python3 - <<'PY'
+          # GitHub keeps at most 10 annotations per step: emit the most
+          # recent lines first (newest = the failing command's error).
           lines = open('build-step.log', encoding='utf-8', errors='replace').read().splitlines()
-          lines = [ln.rstrip() for ln in lines if ln.strip()]
-          for ln in lines[-45:]:
+          lines = [ln.strip() for ln in lines if ln.strip()]
+          for ln in reversed(lines[-10:]):
               msg = ln.replace('%', '%25').replace('\r', '')
               print(f"::error title=build-diagnostic::{msg[:1000]}")
           PY
