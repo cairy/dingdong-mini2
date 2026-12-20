@@ -339,6 +339,50 @@ SRC_DIR="$(extract_src shairport-sync \
 cd "$SRC_DIR"
 [ -x configure ] || autoreconf -fi >"$WORK_DIR/logs/shairport-autoreconf.log" 2>&1
 
+# The SDK's util-linux 2.30 libuuid has no uuid_generate_sha1(), which AirPlay 2
+# uses to derive the HomeKit device UUID. Provide an OpenSSL-based fallback
+# (same RFC 4122 v5 derivation) when the sysroot header lacks it.
+if [ "$MODE" = "airplay2" ] && ! grep -q 'uuid_generate_sha1' "$SYSROOT/usr/include/uuid/uuid.h"; then
+  python3 - "$SRC_DIR/utilities/generate_device_uuid.c" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p, encoding="utf-8").read()
+if "SHAIRPORT_INTERNAL_UUID_SHA1" not in s:
+    marker = "#ifdef __APPLE__\n"
+    assert marker in s, "generate_device_uuid.c layout changed"
+    s = s.replace(marker, "#if defined(__APPLE__)\n", 1)
+    fallback = r'''
+#elif defined(SHAIRPORT_INTERNAL_UUID_SHA1)
+#include <openssl/evp.h>
+
+// Older util-linux libuuid has no uuid_generate_sha1(), so derive the
+// name-based (version 5) UUID as in RFC 4122 section 4.3, matching util-linux.
+static void uuid_generate_sha1(uuid_t out, const uuid_t ns, const char *name, size_t len) {
+  unsigned char digest[EVP_MAX_MD_SIZE];
+  unsigned int digest_len = 0;
+  EVP_MD_CTX *ctx = EVP_MD_CTX_new();
+  if (ctx == NULL)
+    return;
+  EVP_DigestInit_ex(ctx, EVP_sha1(), NULL);
+  EVP_DigestUpdate(ctx, ns, sizeof(uuid_t));
+  EVP_DigestUpdate(ctx, name, len);
+  EVP_DigestFinal_ex(ctx, digest, &digest_len);
+  EVP_MD_CTX_free(ctx);
+  memcpy(out, digest, sizeof(uuid_t));
+  out[6] = (out[6] & 0x0F) | 0x50; // version 5
+  out[8] = (out[8] & 0x3F) | 0x80; // RFC 4122 variant
+}
+'''
+    # Insert before the matching #endif that closes the __APPLE__ block.
+    apple_start = s.index("#if defined(__APPLE__)\n")
+    endif = s.index("\n#endif\n", apple_start)
+    s = s[:endif] + "\n" + fallback + s[endif:]
+    open(p, "w", encoding="utf-8").write(s)
+PY
+  CPPFLAGS="$CPPFLAGS -DSHAIRPORT_INTERNAL_UUID_SHA1"
+  export CPPFLAGS
+fi
+
 # Use the SDK's OpenSSL 1.1.1d: shairport-sync 5.8.2's AirPlay 2 code calls the
 # OpenSSL EVP API unconditionally, so an mbedTLS-only build fails to compile.
 SHAIRPORT_ARGS=(
