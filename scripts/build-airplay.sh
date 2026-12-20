@@ -339,6 +339,8 @@ SRC_DIR="$(extract_src shairport-sync \
 cd "$SRC_DIR"
 [ -x configure ] || autoreconf -fi >"$WORK_DIR/logs/shairport-autoreconf.log" 2>&1
 
+# Use the SDK's OpenSSL 1.1.1d: shairport-sync 5.8.2's AirPlay 2 code calls the
+# OpenSSL EVP API unconditionally, so an mbedTLS-only build fails to compile.
 SHAIRPORT_ARGS=(
   --host="$TARGET_HOST"
   --prefix="$PREFIX"
@@ -346,7 +348,7 @@ SHAIRPORT_ARGS=(
   --sysconfdir=/etc
   --with-alsa
   --with-soxr
-  --with-ssl=mbedtls
+  --with-ssl=openssl
   --with-tinysvcmdns
   --with-ffmpeg
 )
