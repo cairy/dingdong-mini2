@@ -66,7 +66,7 @@ fetch() {
   mkdir -p "$(dirname "$dest")"
   echo "Downloading $url" >&2
   local attempt rc bytes resume
-  for attempt in 1 2 3 4 5; do
+  for attempt in 1 2 3 4 5 6 7 8; do
     resume=()
     [ -s "$dest.part" ] && resume=(-C -)
     rc=0
@@ -77,10 +77,10 @@ fetch() {
       return 0
     fi
     if [ -f "$dest.part" ]; then bytes=$(wc -c < "$dest.part" | tr -d ' '); else bytes=0; fi
-    echo "Download attempt $attempt/5 failed (curl exit $rc, $bytes bytes so far); retrying..." >&2
-    sleep 3
+    echo "Download attempt $attempt/8 failed (curl exit $rc, $bytes bytes so far); retrying..." >&2
+    sleep 5
   done
-  echo "ERROR: failed to download $url after 5 attempts" >&2
+  echo "ERROR: failed to download $url after 8 attempts" >&2
   return 1
 }
 
@@ -109,6 +109,9 @@ if [ ! -f "$SDK_DIR/environment-setup-aarch64-poky-linux" ]; then
   7z x -y -o"$tmpdir" "$TOOLCHAIN_7Z" >/dev/null
   sdk_sh="$tmpdir/oecore-x86_64-aarch64-toolchain-nodistro.0.sh"
   [ -f "$sdk_sh" ] || die "SDK installer not found inside 7z archive"
+  # 7z does not restore Unix permission bits; the installer re-execs itself
+  # via /usr/bin/env, which requires the executable bit.
+  chmod 755 "$sdk_sh"
   mkdir -p "$SDK_DIR"
   install_log="$WORK_DIR/sdk-install.log"
   if ! (cd "$tmpdir" && sh "$sdk_sh" -y -d "$SDK_DIR" >"$install_log" 2>&1); then
