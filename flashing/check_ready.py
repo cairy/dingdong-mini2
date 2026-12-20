@@ -69,7 +69,21 @@ def check_tools() -> None:
             adb_out = subprocess.run([str(adb), "version"], capture_output=True, text=True, timeout=15)
             fb_out = subprocess.run([str(fastboot), "--version"], capture_output=True, text=True, timeout=15)
             if adb_out.returncode == 0 and fb_out.returncode == 0:
+                fb_first = fb_out.stdout.splitlines()[0] if fb_out.stdout else ""
                 ok("adb / fastboot present: " + adb_out.stdout.splitlines()[0])
+                fb_ver = fb_first.split("version", 1)[1].strip().split("-")[0] if "version" in fb_first else ""
+                try:
+                    fb_major = int(fb_ver.split(".")[0])
+                except ValueError:
+                    fb_major = None
+                if fb_major is not None and fb_major >= 36:
+                    bad(
+                        f"fastboot {fb_ver} is too new: >=36 stalls at 'Fetching super' on this MTK "
+                        "bootloader before writing anything. Replace vendor/platform-tools with r35.0.2: "
+                        "https://dl.google.com/android/repository/platform-tools_r35.0.2-win.zip"
+                    )
+                else:
+                    ok(f"fastboot version OK ({fb_ver or fb_first})")
             else:
                 bad("adb / fastboot failed to run")
         except Exception as exc:  # noqa: BLE001
