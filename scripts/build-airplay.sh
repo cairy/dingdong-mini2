@@ -339,6 +339,70 @@ SRC_DIR="$(extract_src shairport-sync \
   "https://github.com/mikebrady/shairport-sync/archive/refs/tags/${SHAIRPORT_VERSION}.tar.gz" \
   "shairport-sync-${SHAIRPORT_VERSION}.tar.gz")"
 cd "$SRC_DIR"
+
+# Upstream tinysvcmdns encodes TXT strings with create_label(), which rejects
+# anything longer than 63 bytes. AirPlay 2 advertises pk=<64 hex chars>
+# (67-byte TXT string), leaving a NULL txt pointer and crashing the announcer.
+# Use a TXT-specific encoder honoring the DNS 255-byte character-string limit.
+python3 - "$SRC_DIR/mdns/tinysvcmdns/tinysvcmdns.c" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p, encoding="utf-8").read()
+if "SHAIRPORT_INTERNAL_TXT_CHARSTRING" not in s:
+    old = '''void rr_add_txt(struct rr_entry *rr_txt, const char *txt) {
+  struct rr_data_txt *txt_rec;
+  assert(rr_txt->type == RR_TXT);
+
+  txt_rec = &rr_txt->data.TXT;
+
+  // is current data filled?
+  if (txt_rec->txt == NULL) {
+    txt_rec->txt = create_label(txt);
+    return;
+  }
+'''
+    new = '''// SHAIRPORT_INTERNAL_TXT_CHARSTRING: TXT strings may be up to 255 bytes
+// (RFC 1035 character-string), unlike DNS labels limited to 63.
+static uint8_t *create_txt_charstring(const char *txt) {
+  size_t len = strlen(txt);
+  if (len > 255)
+    len = 255;
+  uint8_t *s = malloc(len + 2);
+  if (s == NULL)
+    die("can not allocate memory for TXT string in tinysvcmdns");
+  s[0] = (uint8_t)len;
+  memcpy(s + 1, txt, len);
+  s[len + 1] = '\\0';
+  return s;
+}
+
+void rr_add_txt(struct rr_entry *rr_txt, const char *txt) {
+  struct rr_data_txt *txt_rec;
+  assert(rr_txt->type == RR_TXT);
+
+  txt_rec = &rr_txt->data.TXT;
+
+  // is current data filled?
+  if (txt_rec->txt == NULL) {
+    txt_rec->txt = create_txt_charstring(txt);
+    return;
+  }
+'''
+    assert old in s, "tinysvcmdns.c rr_add_txt layout changed"
+    s = s.replace(old, new, 1)
+    tail = '''  txt_rec = txt_rec->next;
+  txt_rec->txt = create_label(txt);
+  txt_rec->next = NULL;
+}'''
+    tail_new = '''  txt_rec = txt_rec->next;
+  txt_rec->txt = create_txt_charstring(txt);
+  txt_rec->next = NULL;
+}'''
+    assert tail in s, "tinysvcmdns.c rr_add_txt tail layout changed"
+    s = s.replace(tail, tail_new, 1)
+    open(p, "w", encoding="utf-8").write(s)
+PY
+
 [ -x configure ] || autoreconf -fi >"$WORK_DIR/logs/shairport-autoreconf.log" 2>&1
 
 # The SDK's util-linux 2.30 libuuid has no uuid_generate_sha1(), which AirPlay 2
