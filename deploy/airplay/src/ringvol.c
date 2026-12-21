@@ -8,6 +8,10 @@
  * press adds or removes exactly one lit LED (stock-style bar). Each level
  * maps onto the codec's 0..34 DAC range.
  *
+ * The kernel driver leaves the ring's enable GPIO high from probe, so we
+ * only write frames and never touch leds_en (writing that sysfs node makes
+ * the driver pulse the enable GPIO low for 100 ms, blanking the whole ring).
+ *
  * Usage:
  *   ringvol            run daemon
  *   ringvol test L     set level L (0..12), show bar for 2 s, turn off
@@ -25,7 +29,6 @@
 #include <linux/input.h>
 
 #define LED_DEV "/dev/leds_control"
-#define LEDS_EN "/sys/bus/i2c/devices/1-003f/leds_en"
 #define VOL_NUMID 15
 #define VOL_MAX 34
 #define VOL_LEVELS 12
@@ -62,16 +65,6 @@ static long now_ms(void) {
     return ts.tv_sec * 1000L + ts.tv_nsec / 1000000L;
 }
 
-static void write_str(const char *path, const char *s) {
-    int fd = open(path, O_WRONLY | O_CLOEXEC);
-    if (fd >= 0) {
-        if (write(fd, s, strlen(s)) < 0) {
-            /* best effort */
-        }
-        close(fd);
-    }
-}
-
 static void led_write(const unsigned char *buf, size_t len) {
     int fd = open(LED_DEV, O_WRONLY | O_CLOEXEC);
     if (fd >= 0) {
@@ -99,8 +92,6 @@ static void led_off(void) {
     stop[2] = 0;
     stop[3] = 1; /* mode: stop animation */
     led_write(stop, sizeof(stop));
-
-    write_str(LEDS_EN, "0");
 }
 
 static void led_show_volume(int level) {
@@ -125,7 +116,6 @@ static void led_show_volume(int level) {
         px[1] = 140; /* G */
         px[2] = 255; /* R */
     }
-    write_str(LEDS_EN, "1");
     led_write(pkt, sizeof(pkt));
     printf("level=%d dac=%d bar=%d/12\n", level, level_to_dac(level), lit);
     fflush(stdout);
