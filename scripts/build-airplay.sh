@@ -565,6 +565,309 @@ static float ddingdong_device_volume_gain(void) {
     open(p, "w", encoding="utf-8").write(s)
 PY
 
+# DINGDONG_SOFT_FADE / DINGDONG_AP2_PAUSE_FLUSH: two fixes for AirPlay 2
+# pause/resume on this speaker:
+#  1. The AirPlay 2 buffered-audio thread blocks reading the next network
+#     block while paused, so its own "Play stopped" reset never runs and up
+#     to ~0.85 s of decoded audio keeps playing. Flush the player/backend
+#     directly from the RTSP pause handler so pause takes effect immediately.
+#  2. Dropping a running ALSA stream mid-waveform (pause, close, underrun)
+#     gives an audible "pop"; starting it again gives another. In audio_alsa.c
+#     rewrite the unplayed tail of the ALSA ring with a short ramp to zero
+#     before dropping, and ramp the first frames after a flush/open up from
+#     zero. Uses snd_pcm_rewind, so no extra pause latency is added.
+python3 - "$SRC_DIR/audio_alsa.c" "$SRC_DIR/rtsp.c" <<'PY'
+import sys
+
+alsa_p = sys.argv[1]
+rtsp_p = sys.argv[2]
+
+s = open(alsa_p, encoding="utf-8").read()
+if "DINGDONG_SOFT_FADE" not in s:
+    helper_anchor = "static int do_play(void *buf, int samples) {\n"
+    helper = r'''// DINGDONG_SOFT_FADE: ramp to/from silence so cutting a running waveform
+// (pause, close, underrun) does not produce an audible pop.
+#define DD_FADE_HIST_FRAMES 32768
+#define DD_FADE_MS 18
+static int16_t dd_fade_hist[DD_FADE_HIST_FRAMES * 2]; // S16_LE stereo frames
+static uint64_t dd_fade_written = 0;
+static int dd_fade_hist_frames = 0;
+static int dd_fade_in_remaining = 0;
+
+static int dd_fade_format_ok(void) {
+  return (current_encoded_output_format != 0) &&
+         (FORMAT_FROM_ENCODED_FORMAT(current_encoded_output_format) == SPS_FORMAT_S16_LE) &&
+         (CHANNELS_FROM_ENCODED_FORMAT(current_encoded_output_format) == 2);
+}
+
+static int dd_fade_total_in(void) {
+  unsigned int rate = RATE_FROM_ENCODED_FORMAT(current_encoded_output_format);
+  int total = (int)(((uint64_t)rate * DD_FADE_MS) / 1000);
+  if (total < 16)
+    total = 16;
+  return total;
+}
+
+static void dd_fade_reset_history(void) {
+  dd_fade_written = 0;
+  dd_fade_hist_frames = 0;
+}
+
+static void dd_fade_arm_in(void) {
+  if (dd_fade_format_ok())
+    dd_fade_in_remaining = dd_fade_total_in();
+}
+
+static void dd_fade_record(const void *buf, int frames) {
+  const int16_t *src = (const int16_t *)buf;
+  int i;
+  if (!dd_fade_format_ok() || (frames <= 0))
+    return;
+  if (frames > DD_FADE_HIST_FRAMES) {
+    src += (frames - DD_FADE_HIST_FRAMES) * 2;
+    dd_fade_written += (uint64_t)(frames - DD_FADE_HIST_FRAMES);
+    frames = DD_FADE_HIST_FRAMES;
+  }
+  for (i = 0; i < frames; i++) {
+    uint64_t pos = (dd_fade_written + (uint64_t)i) % DD_FADE_HIST_FRAMES;
+    dd_fade_hist[pos * 2] = src[i * 2];
+    dd_fade_hist[pos * 2 + 1] = src[i * 2 + 1];
+  }
+  dd_fade_written += (uint64_t)frames;
+  dd_fade_hist_frames += frames;
+  if (dd_fade_hist_frames > DD_FADE_HIST_FRAMES)
+    dd_fade_hist_frames = DD_FADE_HIST_FRAMES;
+}
+
+static void dd_fade_apply_in(void *buf, int frames) {
+  int16_t *p = (int16_t *)buf;
+  int i, total;
+  if ((dd_fade_in_remaining <= 0) || !dd_fade_format_ok() || (frames <= 0))
+    return;
+  total = dd_fade_total_in();
+  for (i = 0; i < frames; i++) {
+    int done;
+    int64_t gain, l, r;
+    if ((p[i * 2] > -5) && (p[i * 2] < 5) && (p[i * 2 + 1] > -5) && (p[i * 2 + 1] < 5))
+      continue; // leave leading silence out of the fade-in budget
+    done = total - dd_fade_in_remaining;
+    gain = (((int64_t)(done + 1)) << 16) / total;
+    if (gain > 65536)
+      gain = 65536;
+    l = ((int64_t)p[i * 2] * gain) >> 16;
+    r = ((int64_t)p[i * 2 + 1] * gain) >> 16;
+    p[i * 2] = (int16_t)l;
+    p[i * 2 + 1] = (int16_t)r;
+    dd_fade_in_remaining--;
+    if (dd_fade_in_remaining <= 0)
+      break;
+  }
+}
+
+static void dd_fade_out_before_drop(void) {
+  // caller holds alsa_mutex
+  if ((alsa_handle == NULL) || !dd_fade_format_ok())
+    return;
+  if (snd_pcm_state(alsa_handle) != SND_PCM_STATE_RUNNING)
+    return;
+  snd_pcm_sframes_t delay_frames = 0;
+  if ((snd_pcm_delay(alsa_handle, &delay_frames) != 0) || (delay_frames <= 0))
+    return;
+  if ((delay_frames > dd_fade_hist_frames) || (delay_frames > DD_FADE_HIST_FRAMES))
+    return;
+  int frames = (int)delay_frames;
+  int fade = dd_fade_total_in();
+  if (fade > frames)
+    fade = frames;
+  if (fade < 1)
+    return;
+  snd_pcm_sframes_t rewound = snd_pcm_rewind(alsa_handle, (snd_pcm_uframes_t)frames);
+  if (rewound < 0)
+    rewound = 0;
+  if (rewound < frames) {
+    // Could not take back all unplayed frames: restore the part we moved and
+    // fall back to a plain drop.
+    if (rewound > 0) {
+      int16_t *orig = (int16_t *)malloc((size_t)rewound * 4);
+      if (orig != NULL) {
+        uint64_t base = dd_fade_written - (uint64_t)rewound;
+        snd_pcm_sframes_t k, pos = 0;
+        for (k = 0; k < rewound; k++) {
+          uint64_t h = (base + (uint64_t)k) % DD_FADE_HIST_FRAMES;
+          orig[k * 2] = dd_fade_hist[h * 2];
+          orig[k * 2 + 1] = dd_fade_hist[h * 2 + 1];
+        }
+        while (pos < rewound) {
+          snd_pcm_sframes_t w = alsa_pcm_write(alsa_handle, orig + pos * 2,
+                                               (snd_pcm_uframes_t)(rewound - pos));
+          if (w <= 0)
+            break;
+          pos += w;
+        }
+        free(orig);
+      }
+    }
+    debug(1, "alsa: dingdong fade: rewind returned %ld of %d frames.", (long)rewound, frames);
+    return;
+  }
+  int16_t *fade_buf = (int16_t *)malloc((size_t)frames * 4);
+  if (fade_buf == NULL)
+    return;
+  uint64_t base = dd_fade_written - (uint64_t)frames;
+  int i;
+  for (i = 0; i < frames; i++) {
+    if (i < fade) {
+      uint64_t h = (base + (uint64_t)i) % DD_FADE_HIST_FRAMES;
+      int64_t g = (((int64_t)(fade - i)) << 16) / fade;
+      fade_buf[i * 2] = (int16_t)(((int64_t)dd_fade_hist[h * 2] * g) >> 16);
+      fade_buf[i * 2 + 1] = (int16_t)(((int64_t)dd_fade_hist[h * 2 + 1] * g) >> 16);
+    } else {
+      fade_buf[i * 2] = 0;
+      fade_buf[i * 2 + 1] = 0;
+    }
+  }
+  snd_pcm_sframes_t pos = 0;
+  while (pos < frames) {
+    snd_pcm_sframes_t w = alsa_pcm_write(alsa_handle, fade_buf + pos * 2,
+                                         (snd_pcm_uframes_t)(frames - pos));
+    if (w <= 0)
+      break;
+    pos += w;
+  }
+  free(fade_buf);
+  if (pos <= 0) {
+    debug(1, "alsa: dingdong fade: fade write failed (%ld).", (long)pos);
+    return;
+  }
+  unsigned int rate = RATE_FROM_ENCODED_FORMAT(current_encoded_output_format);
+  unsigned int wait_ms = (unsigned int)(((uint64_t)fade * 1000) / rate) + 15;
+  usleep(wait_ms * 1000);
+  debug(1, "alsa: dingdong fade-out %d frames over %u ms (delay %ld).", fade, wait_ms,
+        (long)delay_frames);
+  dd_fade_reset_history();
+  dd_fade_arm_in();
+}
+
+static int do_play(void *buf, int samples) {
+'''
+    assert helper_anchor in s, "audio_alsa.c do_play layout changed"
+    s = s.replace(helper_anchor, helper, 1)
+
+    old = '''      snd_pcm_state_t prior_state = state; // keep this for afterwards....
+      debug(4, "alsa: write %d frames.", samples);
+      ret = alsa_pcm_write(alsa_handle, buf, samples);'''
+    new = '''      snd_pcm_state_t prior_state = state; // keep this for afterwards....
+      if ((prior_state == SND_PCM_STATE_XRUN) || (prior_state == SND_PCM_STATE_SETUP) ||
+          (prior_state == SND_PCM_STATE_SUSPENDED)) {
+        dd_fade_reset_history();
+        dd_fade_arm_in();
+      }
+      dd_fade_apply_in(buf, samples);
+      debug(4, "alsa: write %d frames.", samples);
+      ret = alsa_pcm_write(alsa_handle, buf, samples);'''
+    assert old in s, "audio_alsa.c do_play write layout changed"
+    s = s.replace(old, new, 1)
+
+    old = '''      if (ret == samples) {
+        stall_monitor_new_frame_count += samples;
+      } else {
+        frames_sent_break_occurred = 1; // note than an output error has occurred'''
+    new = '''      if (ret == samples) {
+        stall_monitor_new_frame_count += samples;
+        dd_fade_record(buf, ret);
+      } else {
+        frames_sent_break_occurred = 1; // note than an output error has occurred
+        dd_fade_reset_history();'''
+    assert old in s, "audio_alsa.c do_play result layout changed"
+    s = s.replace(old, new, 1)
+
+    old = '''      frames_sent_for_playing = 0;
+      debug(3, "alsa: do_open() -- alsa_backend_state => abm_connected");'''
+    new = '''      frames_sent_for_playing = 0;
+      dd_fade_reset_history();
+      dd_fade_arm_in();
+      debug(3, "alsa: do_open() -- alsa_backend_state => abm_connected");'''
+    assert old in s, "audio_alsa.c do_open layout changed"
+    s = s.replace(old, new, 1)
+
+    old = '''    debug(3, "alsa: do_close() -- closing the output device");
+    if ((derr = snd_pcm_drop(alsa_handle)))'''
+    new = '''    debug(3, "alsa: do_close() -- closing the output device");
+    dd_fade_out_before_drop();
+    if ((derr = snd_pcm_drop(alsa_handle)))'''
+    assert old in s, "audio_alsa.c do_close layout changed"
+    s = s.replace(old, new, 1)
+
+    old = '''    alsa_handle = NULL;
+    alsa_handle_status = -ENODEV; // no device open'''
+    new = '''    alsa_handle = NULL;
+    dd_fade_reset_history();
+    alsa_handle_status = -ENODEV; // no device open'''
+    assert old in s, "audio_alsa.c do_close tail layout changed"
+    s = s.replace(old, new, 1)
+
+    old = '''    debug(3, "alsa: do_flush() -- flushing the output device");
+    frames_sent_break_occurred = 1;
+    if ((derr = snd_pcm_drop(alsa_handle)))'''
+    new = '''    debug(3, "alsa: do_flush() -- flushing the output device");
+    frames_sent_break_occurred = 1;
+    dd_fade_out_before_drop();
+    if ((derr = snd_pcm_drop(alsa_handle)))'''
+    assert old in s, "audio_alsa.c sub_flush layout changed"
+    s = s.replace(old, new, 1)
+
+    old = '''    if ((derr = snd_pcm_prepare(alsa_handle)))
+      debug(1, "Error %d (\\"%s\\") preparing output device after flush.", derr, snd_strerror(derr));
+    stall_monitor_new_frame_count = 0;'''
+    new = '''    if ((derr = snd_pcm_prepare(alsa_handle)))
+      debug(1, "Error %d (\\"%s\\") preparing output device after flush.", derr, snd_strerror(derr));
+    dd_fade_reset_history();
+    dd_fade_arm_in();
+    stall_monitor_new_frame_count = 0;'''
+    assert old in s, "audio_alsa.c sub_flush tail layout changed"
+    s = s.replace(old, new, 1)
+
+    open(alsa_p, "w", encoding="utf-8").write(s)
+
+s = open(rtsp_p, encoding="utf-8").read()
+if "DINGDONG_AP2_PAUSE_FLUSH" not in s:
+    old = '''      debug(3, "anchor rate 0x%016" PRIx64 ".", rate);
+      pthread_mutex_lock_and_cleanup_push(&conn->flush_mutex);
+      conn->ap2_rate = rate;'''
+    new = '''      debug(3, "anchor rate 0x%016" PRIx64 ".", rate);
+      int reset_on_pause = 0;
+      pthread_mutex_lock_and_cleanup_push(&conn->flush_mutex);
+      conn->ap2_rate = rate;'''
+    assert old in s, "rtsp.c rate handler layout changed"
+    s = s.replace(old, new, 1)
+
+    old = '''        debug(2, "Connection %d: SETRATEANCHORI Pause playing.", conn->connection_number);
+        conn->ap2_play_enabled = 0;'''
+    new = '''        debug(2, "Connection %d: SETRATEANCHORI Pause playing.", conn->connection_number);
+        conn->ap2_play_enabled = 0;
+        reset_on_pause = 1;'''
+    assert old in s, "rtsp.c pause branch layout changed"
+    s = s.replace(old, new, 1)
+
+    old = '''      }
+      pthread_cleanup_pop(1); // unlock the conn->flush_mutex
+    }
+    pthread_cleanup_pop(1); // plist_free the messagePlist;'''
+    new = '''      }
+      pthread_cleanup_pop(1); // unlock the conn->flush_mutex
+      if (reset_on_pause != 0) {
+        // DINGDONG_AP2_PAUSE_FLUSH: flush queued audio right now; the buffered
+        // audio thread may be blocked waiting for the next network block.
+        reset_buffer(conn);
+      }
+    }
+    pthread_cleanup_pop(1); // plist_free the messagePlist;'''
+    assert old in s, "rtsp.c pause tail layout changed"
+    s = s.replace(old, new, 1)
+
+    open(rtsp_p, "w", encoding="utf-8").write(s)
+PY
+
 [ -x configure ] || autoreconf -fi >"$WORK_DIR/logs/shairport-autoreconf.log" 2>&1
 
 # The SDK's util-linux 2.30 libuuid has no uuid_generate_sha1(), which AirPlay 2
