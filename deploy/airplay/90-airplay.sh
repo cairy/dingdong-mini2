@@ -62,7 +62,8 @@ if command -v amixer >/dev/null 2>&1; then
     amixer -c 0 cset name='Codec_DL_Switch' 1 >/dev/null 2>&1 || true
     amixer -c 0 cset name='Master Volume' 100 >/dev/null 2>&1 || true
     amixer -c 0 cset name='Master Switch' 1 >/dev/null 2>&1 || true
-    amixer -c 0 cset name='DAC Master Volume' 30 >/dev/null 2>&1 || true
+    # DAC Master Volume (numid 15) is a dead TAS5751 control on this board
+    # (chip absent): changing it does not alter the measured output level.
 fi
 # Speaker mode: accdet switch drives the amp enable GPIOs (pin2 high / pin3 low).
 if [ -w /sys/class/accdet/accdet/switch_attrs/switch_control ]; then
