@@ -65,9 +65,11 @@ if command -v amixer >/dev/null 2>&1; then
     # DAC Master Volume (numid 15) is a dead TAS5751 control on this board
     # (chip absent): changing it does not alter the measured output level.
 fi
-# Speaker mode: accdet switch drives the amp enable GPIOs (pin2 high / pin3 low).
+# Speaker amp starts muted: shairport-sync switches it on only while a stream
+# is actually playing (DINGDONG_AMP_SEQ in audio_alsa.c) so the codec's DAPM
+# power-up/down transient is never amplified into a "pop".
 if [ -w /sys/class/accdet/accdet/switch_attrs/switch_control ]; then
-    echo 1 > /sys/class/accdet/accdet/switch_attrs/switch_control 2>/dev/null || true
+    echo 0 > /sys/class/accdet/accdet/switch_attrs/switch_control 2>/dev/null || true
 fi
 if command -v amixer >/dev/null 2>&1; then
     amixer -c 0 cset name='Audio Amp Playback Volume' 2 >/dev/null 2>&1 || true

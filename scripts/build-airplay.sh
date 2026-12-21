@@ -586,11 +586,85 @@ rtsp_p = sys.argv[2]
 
 s = open(alsa_p, encoding="utf-8").read()
 if "DINGDONG_SOFT_FADE" not in s:
+    if "#include <time.h>" not in s:
+        inc_anchor = "#include <stdio.h>\n"
+        assert inc_anchor in s, "audio_alsa.c includes layout changed"
+        s = s.replace(inc_anchor, inc_anchor + "#include <time.h>\n", 1)
     helper_anchor = "static int do_play(void *buf, int samples) {\n"
     helper = r'''// DINGDONG_SOFT_FADE: ramp to/from silence so cutting a running waveform
 // (pause, close, underrun) does not produce an audible pop.
 #define DD_FADE_HIST_FRAMES 32768
 #define DD_FADE_MS 18
+// DINGDONG_AMP_SEQ: the external speaker amp is enabled through the accdet
+// switch node. The codec's DAPM output stage powers up/down on every PCM
+// start/stop and makes an audible "pop" if the amp is on at that moment.
+// Keep the amp muted while the codec powers up, unmute it once the stream is
+// running and the codec transient (~20 ms, measured) has decayed, and mute it
+// again on silence before dropping the PCM.
+#define DD_AMP_SWITCH "/sys/class/accdet/accdet/switch_attrs/switch_control"
+#define DD_AMP_SETTLE_MS 35
+static int dd_amp_is_on = -1;
+static int dd_amp_pending_on = 0;
+static int dd_amp_stream_started = 0;
+static uint64_t dd_amp_not_before_ms = 0;
+
+static uint64_t dd_amp_now_ms(void) {
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (uint64_t)ts.tv_sec * 1000ULL + (uint64_t)(ts.tv_nsec / 1000000L);
+}
+
+static void dd_amp_set(int on) {
+  FILE *f = fopen(DD_AMP_SWITCH, "w");
+  if (f != NULL) {
+    fputs(on ? "1" : "0", f);
+    fclose(f);
+    dd_amp_is_on = on;
+    debug(1, "alsa: dingdong amp: %s.", on ? "on" : "off");
+  } else {
+    dd_amp_is_on = -1;
+    debug(1, "alsa: dingdong amp: cannot open %s for %s.", DD_AMP_SWITCH,
+          on ? "on" : "off");
+  }
+}
+
+static void dd_amp_force_off(void) {
+  dd_amp_pending_on = 0;
+  dd_amp_stream_started = 0;
+  if (dd_amp_is_on != 0)
+    dd_amp_set(0);
+}
+
+static void dd_amp_mute_before_drop(void) {
+  int was_on = (dd_amp_is_on != 0);
+  dd_amp_pending_on = 0;
+  dd_amp_stream_started = 0;
+  if (was_on) {
+    dd_amp_set(0);
+    usleep(20000); // let the amp shut down before DAPM powers the codec down
+  }
+}
+
+static void dd_amp_maybe_enable(void) {
+  if (dd_amp_pending_on != 0) {
+    if (dd_amp_now_ms() >= dd_amp_not_before_ms) {
+      dd_amp_pending_on = 0;
+      dd_amp_set(1);
+    }
+  }
+}
+
+static void dd_amp_note_written(void) {
+  if ((dd_amp_stream_started == 0) && (alsa_handle != NULL) &&
+      (snd_pcm_state(alsa_handle) == SND_PCM_STATE_RUNNING)) {
+    dd_amp_stream_started = 1;
+    dd_amp_pending_on = 1;
+    dd_amp_not_before_ms = dd_amp_now_ms() + DD_AMP_SETTLE_MS;
+    debug(1, "alsa: dingdong amp: stream running, enabling amp in %d ms.",
+          DD_AMP_SETTLE_MS);
+  }
+}
+
 static int16_t dd_fade_hist[DD_FADE_HIST_FRAMES * 2]; // S16_LE stereo frames
 static uint64_t dd_fade_written = 0;
 static int dd_fade_hist_frames = 0;
@@ -842,6 +916,74 @@ static int do_play(void *buf, int samples) {
     dd_fade_arm_in();
     stall_monitor_new_frame_count = 0;'''
     assert old in s, "audio_alsa.c sub_flush tail layout changed"
+    s = s.replace(old, new, 1)
+
+    old = '''    snd_pcm_state_t state;
+    snd_pcm_sframes_t my_delay;
+    ret = delay_and_status(&state, &my_delay, NULL);'''
+    new = '''    dd_amp_maybe_enable();
+    snd_pcm_state_t state;
+    snd_pcm_sframes_t my_delay;
+    ret = delay_and_status(&state, &my_delay, NULL);'''
+    assert old in s, "audio_alsa.c do_play state layout changed"
+    s = s.replace(old, new, 1)
+
+    old = '''      if ((prior_state == SND_PCM_STATE_XRUN) || (prior_state == SND_PCM_STATE_SETUP) ||
+          (prior_state == SND_PCM_STATE_SUSPENDED)) {
+        dd_fade_reset_history();
+        dd_fade_arm_in();
+      }'''
+    new = '''      if ((prior_state == SND_PCM_STATE_XRUN) || (prior_state == SND_PCM_STATE_SETUP) ||
+          (prior_state == SND_PCM_STATE_SUSPENDED)) {
+        dd_amp_force_off();
+        dd_fade_reset_history();
+        dd_fade_arm_in();
+      }'''
+    assert old in s, "audio_alsa.c do_play recovery layout changed"
+    s = s.replace(old, new, 1)
+
+    old = '''      if (ret == samples) {
+        stall_monitor_new_frame_count += samples;
+        dd_fade_record(buf, ret);
+      } else {'''
+    new = '''      if (ret == samples) {
+        stall_monitor_new_frame_count += samples;
+        dd_fade_record(buf, ret);
+        dd_amp_note_written();
+      } else {'''
+    assert old in s, "audio_alsa.c do_play success layout changed"
+    s = s.replace(old, new, 1)
+
+    old = '''  if (alsa_handle == NULL) {
+    debug(3, "alsa: do_open() -- opening the output device");
+    ret = open_alsa_device();'''
+    new = '''  if (alsa_handle == NULL) {
+    debug(3, "alsa: do_open() -- opening the output device");
+    dd_amp_force_off();
+    ret = open_alsa_device();'''
+    assert old in s, "audio_alsa.c do_open head layout changed"
+    s = s.replace(old, new, 1)
+
+    old = '''    debug(3, "alsa: do_close() -- closing the output device");
+    dd_fade_out_before_drop();
+    if ((derr = snd_pcm_drop(alsa_handle)))'''
+    new = '''    debug(3, "alsa: do_close() -- closing the output device");
+    dd_fade_out_before_drop();
+    dd_amp_mute_before_drop();
+    if ((derr = snd_pcm_drop(alsa_handle)))'''
+    assert old in s, "audio_alsa.c do_close layout changed"
+    s = s.replace(old, new, 1)
+
+    old = '''    debug(3, "alsa: do_flush() -- flushing the output device");
+    frames_sent_break_occurred = 1;
+    dd_fade_out_before_drop();
+    if ((derr = snd_pcm_drop(alsa_handle)))'''
+    new = '''    debug(3, "alsa: do_flush() -- flushing the output device");
+    frames_sent_break_occurred = 1;
+    dd_fade_out_before_drop();
+    dd_amp_mute_before_drop();
+    if ((derr = snd_pcm_drop(alsa_handle)))'''
+    assert old in s, "audio_alsa.c sub_flush layout changed"
     s = s.replace(old, new, 1)
 
     open(alsa_p, "w", encoding="utf-8").write(s)
