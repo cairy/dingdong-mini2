@@ -4,9 +4,13 @@
  * codec DAC Master Volume (numid 15, 0..34) on the volume keys and shows
  * a 12-LED bar on /dev/leds_control for two seconds.
  *
+ * Volume has 12 discrete levels matching the 12 ring LEDs, so every key
+ * press adds or removes exactly one lit LED (stock-style bar). Each level
+ * maps onto the codec's 0..34 DAC range.
+ *
  * Usage:
  *   ringvol            run daemon
- *   ringvol test N     set DAC volume to N, show bar for 2 s, turn off
+ *   ringvol test L     set level L (0..12), show bar for 2 s, turn off
  */
 #include <stdio.h>
 #include <stdlib.h>
@@ -24,8 +28,26 @@
 #define LEDS_EN "/sys/bus/i2c/devices/1-003f/leds_en"
 #define VOL_NUMID 15
 #define VOL_MAX 34
+#define VOL_LEVELS 12
 #define BAR_HOLD_MS 2000
 #define DEDUP_MS 150
+
+/* Map the 12 bar levels onto the DAC's 0..34 steps (0 = silent, 12 = max). */
+static int level_to_dac(int level) {
+    if (level <= 0)
+        return 0;
+    if (level >= VOL_LEVELS)
+        return VOL_MAX;
+    return (level * VOL_MAX + VOL_LEVELS / 2) / VOL_LEVELS;
+}
+
+static int dac_to_level(int vol) {
+    if (vol <= 0)
+        return 0;
+    if (vol >= VOL_MAX)
+        return VOL_LEVELS;
+    return (vol * VOL_LEVELS + VOL_MAX / 2) / VOL_MAX;
+}
 
 static volatile sig_atomic_t stop_flag = 0;
 
@@ -81,35 +103,31 @@ static void led_off(void) {
     write_str(LEDS_EN, "0");
 }
 
-static void led_show_volume(int vol) {
+static void led_show_volume(int level) {
     unsigned char pkt[48];
-    int lit = (vol * 12 + VOL_MAX - 1) / VOL_MAX;
+    int lit = level;
     int i;
 
     if (lit < 0)
         lit = 0;
-    if (lit > 12)
-        lit = 12;
+    if (lit > VOL_LEVELS)
+        lit = VOL_LEVELS;
 
     memset(pkt, 0, sizeof(pkt));
     pkt[0] = 35; /* delay */
     pkt[1] = 0;  /* repeat 0 = stay until replaced */
     pkt[2] = 1;  /* frames */
     pkt[3] = 0;  /* mode: play */
-    for (i = 0; i < 12; i++) {
+    /* One solid colour (amber) so unlit LEDs stay clearly dark. */
+    for (i = 0; i < lit; i++) {
         unsigned char *px = &pkt[12 + i * 3];
-        if (i < lit) {
-            int r = (255 * i) / 11;
-            int g = 200 - (20 * i) / 11;
-            int b = 60 - (60 * i) / 11;
-            px[0] = (unsigned char)b; /* BGR order */
-            px[1] = (unsigned char)g;
-            px[2] = (unsigned char)r;
-        }
+        px[0] = 0;   /* B, hardware order BGR */
+        px[1] = 140; /* G */
+        px[2] = 255; /* R */
     }
     write_str(LEDS_EN, "1");
     led_write(pkt, sizeof(pkt));
-    printf("vol=%d bar=%d/12\n", vol, lit);
+    printf("level=%d dac=%d bar=%d/12\n", level, level_to_dac(level), lit);
     fflush(stdout);
 }
 
@@ -148,19 +166,21 @@ static int set_volume(int vol) {
 
 static void handle_key(int code, long *deadline) {
     int vol = read_volume();
+    int level;
 
     if (vol < 0)
         vol = 30;
+    level = dac_to_level(vol);
     if (code == KEY_VOLUMEUP) {
-        if (vol < VOL_MAX)
-            vol = (vol == 0) ? 1 : vol + 1;
+        if (level < VOL_LEVELS)
+            level++;
     } else {
-        if (vol > 0)
-            vol -= 1;
+        if (level > 0)
+            level--;
     }
-    vol = set_volume(vol);
+    vol = set_volume(level_to_dac(level));
     if (vol >= 0) {
-        led_show_volume(vol);
+        led_show_volume(level);
         *deadline = now_ms() + BAR_HOLD_MS;
     }
 }
@@ -169,13 +189,19 @@ static int open_input(const char *path) {
     return open(path, O_RDONLY | O_NONBLOCK | O_CLOEXEC);
 }
 
-static void run_test(int arg) {
-    int vol = set_volume(arg);
+static void run_test(int level) {
+    int vol;
+
+    if (level < 0)
+        level = 0;
+    if (level > VOL_LEVELS)
+        level = VOL_LEVELS;
+    vol = set_volume(level_to_dac(level));
     if (vol < 0) {
         fprintf(stderr, "failed to set volume\n");
         return;
     }
-    led_show_volume(vol);
+    led_show_volume(level);
     usleep(BAR_HOLD_MS * 1000);
     led_off();
 }
