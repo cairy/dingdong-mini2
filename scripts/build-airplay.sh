@@ -403,6 +403,38 @@ void rr_add_txt(struct rr_entry *rr_txt, const char *txt) {
     open(p, "w", encoding="utf-8").write(s)
 PY
 
+# The stock shairport "loudness" filter is a 10 Hz shelf, which only touches
+# sub-bass. Retune it into a broad ~220 Hz low shelf (max +5 dB) so quiet
+# listening on the small mono speaker has some body; it fades out by -8 dB.
+python3 - "$SRC_DIR/loudness.c" <<'PY'
+import sys
+p = sys.argv[1]
+s = open(p, encoding="utf-8").read()
+if "DINGDONG_BASS_SHELF" not in s:
+    old = '''  float gain = -(volume - config.loudness_reference_volume_db) * 0.5;
+  if (gain < 0) {
+    gain = 0;
+  }'''
+    new = '''  // DINGDONG_BASS_SHELF: broad low shelf for the small mono speaker.
+  float gain = -(volume - config.loudness_reference_volume_db) * 0.4;
+  if (gain < 0) {
+    gain = 0;
+  }
+  if (gain > 5.0) {
+    gain = 5.0;
+  }'''
+    assert old in s, "loudness.c gain formula layout changed"
+    s = s.replace(old, new, 1)
+    old = '''  float Fc = 10.0;
+  float Q = 0.5;'''
+    new = '''  // DINGDONG_BASS_SHELF
+  float Fc = 220.0;
+  float Q = 0.7;'''
+    assert old in s, "loudness.c filter constants layout changed"
+    s = s.replace(old, new, 1)
+    open(p, "w", encoding="utf-8").write(s)
+PY
+
 [ -x configure ] || autoreconf -fi >"$WORK_DIR/logs/shairport-autoreconf.log" 2>&1
 
 # The SDK's util-linux 2.30 libuuid has no uuid_generate_sha1(), which AirPlay 2
