@@ -575,7 +575,9 @@ PY
 #     gives an audible "pop"; starting it again gives another. In audio_alsa.c
 #     rewrite the unplayed tail of the ALSA ring with a short ramp to zero
 #     before dropping, and ramp the first frames after a flush/open up from
-#     zero. Uses snd_pcm_rewind, so no extra pause latency is added.
+#     zero. Only the tail is rewritten (one period is kept queued) so the
+#     PCM can never underrun while rewinding; the ramp then plays at the end
+#     of that period, and the drop happens once the output is already silent.
 python3 - "$SRC_DIR/audio_alsa.c" "$SRC_DIR/rtsp.c" <<'PY'
 import sys
 
@@ -614,8 +616,12 @@ static void dd_fade_reset_history(void) {
 }
 
 static void dd_fade_arm_in(void) {
-  if (dd_fade_format_ok())
+  if (dd_fade_format_ok()) {
     dd_fade_in_remaining = dd_fade_total_in();
+    debug(1, "alsa: dingdong fade: fade-in armed (%d frames).", dd_fade_in_remaining);
+  } else {
+    debug(1, "alsa: dingdong fade: fade-in not armed (unsupported format).");
+  }
 }
 
 static void dd_fade_record(const void *buf, int frames) {
@@ -659,57 +665,60 @@ static void dd_fade_apply_in(void *buf, int frames) {
     p[i * 2] = (int16_t)l;
     p[i * 2 + 1] = (int16_t)r;
     dd_fade_in_remaining--;
-    if (dd_fade_in_remaining <= 0)
+    if (dd_fade_in_remaining <= 0) {
+      debug(1, "alsa: dingdong fade: fade-in complete.");
       break;
+    }
   }
 }
 
 static void dd_fade_out_before_drop(void) {
   // caller holds alsa_mutex
-  if ((alsa_handle == NULL) || !dd_fade_format_ok())
-    return;
-  if (snd_pcm_state(alsa_handle) != SND_PCM_STATE_RUNNING)
-    return;
-  snd_pcm_sframes_t delay_frames = 0;
-  if ((snd_pcm_delay(alsa_handle, &delay_frames) != 0) || (delay_frames <= 0))
-    return;
-  if ((delay_frames > dd_fade_hist_frames) || (delay_frames > DD_FADE_HIST_FRAMES))
-    return;
-  int frames = (int)delay_frames;
-  int fade = dd_fade_total_in();
-  if (fade > frames)
-    fade = frames;
-  if (fade < 1)
-    return;
-  snd_pcm_sframes_t rewound = snd_pcm_rewind(alsa_handle, (snd_pcm_uframes_t)frames);
-  if (rewound < 0)
-    rewound = 0;
-  if (rewound < frames) {
-    // Could not take back all unplayed frames: restore the part we moved and
-    // fall back to a plain drop.
-    if (rewound > 0) {
-      int16_t *orig = (int16_t *)malloc((size_t)rewound * 4);
-      if (orig != NULL) {
-        uint64_t base = dd_fade_written - (uint64_t)rewound;
-        snd_pcm_sframes_t k, pos = 0;
-        for (k = 0; k < rewound; k++) {
-          uint64_t h = (base + (uint64_t)k) % DD_FADE_HIST_FRAMES;
-          orig[k * 2] = dd_fade_hist[h * 2];
-          orig[k * 2 + 1] = dd_fade_hist[h * 2 + 1];
-        }
-        while (pos < rewound) {
-          snd_pcm_sframes_t w = alsa_pcm_write(alsa_handle, orig + pos * 2,
-                                               (snd_pcm_uframes_t)(rewound - pos));
-          if (w <= 0)
-            break;
-          pos += w;
-        }
-        free(orig);
-      }
-    }
-    debug(1, "alsa: dingdong fade: rewind returned %ld of %d frames.", (long)rewound, frames);
+  if ((alsa_handle == NULL) || !dd_fade_format_ok()) {
+    debug(1, "alsa: dingdong fade: skipped (no handle or unsupported format).");
     return;
   }
+  if (snd_pcm_state(alsa_handle) != SND_PCM_STATE_RUNNING) {
+    debug(1, "alsa: dingdong fade: skipped (state %s).",
+          snd_pcm_state_name(snd_pcm_state(alsa_handle)));
+    return;
+  }
+  snd_pcm_sframes_t delay_frames = 0;
+  if ((snd_pcm_delay(alsa_handle, &delay_frames) != 0) || (delay_frames <= 0)) {
+    debug(1, "alsa: dingdong fade: skipped (delay %ld).", (long)delay_frames);
+    return;
+  }
+  if ((delay_frames > dd_fade_hist_frames) || (delay_frames > DD_FADE_HIST_FRAMES)) {
+    debug(1, "alsa: dingdong fade: history %d frames too short for delay %ld.",
+          dd_fade_hist_frames, (long)delay_frames);
+    return;
+  }
+  snd_pcm_uframes_t period_frames = 0, buffer_frames = 0;
+  if (snd_pcm_get_params(alsa_handle, &buffer_frames, &period_frames) != 0)
+    period_frames = 0;
+  int keep = (int)period_frames;
+  if (keep < 64)
+    keep = 64;
+  int total = (int)delay_frames;
+  int rewritable = total - keep;
+  int fade = dd_fade_total_in();
+  if (rewritable < 16) {
+    debug(1, "alsa: dingdong fade: delay %d too small (period %d).", total, keep);
+    return;
+  }
+  if (fade > rewritable)
+    fade = rewritable;
+  // Rewind just the tail of the queued audio; the head (about one period)
+  // stays queued so the running PCM cannot underrun during the rewrite.
+  snd_pcm_sframes_t rewound = snd_pcm_rewind(alsa_handle, (snd_pcm_uframes_t)rewritable);
+  if (rewound <= 0) {
+    debug(1, "alsa: dingdong fade: rewind returned %ld of %d frames, skipping.",
+          (long)rewound, rewritable);
+    return;
+  }
+  int frames = (int)rewound;
+  if (fade > frames)
+    fade = frames;
   int16_t *fade_buf = (int16_t *)malloc((size_t)frames * 4);
   if (fade_buf == NULL)
     return;
@@ -718,7 +727,7 @@ static void dd_fade_out_before_drop(void) {
   for (i = 0; i < frames; i++) {
     if (i < fade) {
       uint64_t h = (base + (uint64_t)i) % DD_FADE_HIST_FRAMES;
-      int64_t g = (((int64_t)(fade - i)) << 16) / fade;
+      int64_t g = (((int64_t)(fade - i)) << 16) / fade; // 1.0 -> ~0
       fade_buf[i * 2] = (int16_t)(((int64_t)dd_fade_hist[h * 2] * g) >> 16);
       fade_buf[i * 2 + 1] = (int16_t)(((int64_t)dd_fade_hist[h * 2 + 1] * g) >> 16);
     } else {
@@ -727,23 +736,31 @@ static void dd_fade_out_before_drop(void) {
     }
   }
   snd_pcm_sframes_t pos = 0;
+  snd_pcm_sframes_t werr = 0;
   while (pos < frames) {
     snd_pcm_sframes_t w = alsa_pcm_write(alsa_handle, fade_buf + pos * 2,
                                          (snd_pcm_uframes_t)(frames - pos));
-    if (w <= 0)
+    if (w <= 0) {
+      werr = w;
       break;
+    }
     pos += w;
   }
   free(fade_buf);
-  if (pos <= 0) {
-    debug(1, "alsa: dingdong fade: fade write failed (%ld).", (long)pos);
-    return;
+  if (pos < frames) {
+    debug(1, "alsa: dingdong fade: fade write failed (%ld) after %ld of %d frames: %s.",
+          (long)werr, (long)pos, frames,
+          werr < 0 ? snd_strerror((int)-werr) : "short write");
+    if (pos <= 0)
+      return;
   }
+  // Wait for the kept head and the ramp to play out, plus a small margin so
+  // the drop happens on silence.
   unsigned int rate = RATE_FROM_ENCODED_FORMAT(current_encoded_output_format);
-  unsigned int wait_ms = (unsigned int)(((uint64_t)fade * 1000) / rate) + 15;
+  unsigned int wait_ms = (unsigned int)(((uint64_t)(total - frames + fade) * 1000) / rate) + 15;
   usleep(wait_ms * 1000);
-  debug(1, "alsa: dingdong fade-out %d frames over %u ms (delay %ld).", fade, wait_ms,
-        (long)delay_frames);
+  debug(1, "alsa: dingdong fade-out: kept %d, rewrote %d of %d frames, ramp %d, waited %u ms.",
+        total - frames, frames, total, fade, wait_ms);
   dd_fade_reset_history();
   dd_fade_arm_in();
 }
