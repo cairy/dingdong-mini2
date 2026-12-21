@@ -405,73 +405,81 @@ PY
 
 # Device EQ + device-side volume, inside the float DSP stage.
 #
-# The stock "loudness" filter is a volume-tracking 10 Hz shelf, which barely
-# does anything on this speaker (and nothing at normal AirPlay volumes).
-# Measured loudspeaker response is roughly 10 dB down below 300 Hz, so turn
-# the biquad into a fixed +6 dB low shelf at 250 Hz (with -3 dB make-up gain
-# in loudness_process_blocks to keep headroom).
+# The stock "loudness" filter is a volume-tracking bell at 10 Hz, which barely
+# does anything on this speaker. Measured loudspeaker response is roughly
+# 10 dB down below 300 Hz, so replace it with a fixed +6 dB RBJ low-shelf at
+# 250 Hz (with -3 dB make-up gain in loudness_process_blocks for headroom).
 #
 # The same stage also multiplies in a device-side volume from
 # /data/opt/shairport/run/volume.level (0 = mute, 1..12 = -22..0 dB), written
 # by ringvol when the physical volume keys are pressed.
 python3 - "$SRC_DIR/loudness.c" <<'PY'
+import re
 import sys
 
 p = sys.argv[1]
 s = open(p, encoding="utf-8").read()
 if "DINGDONG_EQ_DEVICE_VOLUME" not in s:
     inc_old = "#include <math.h>\n"
-    inc_new = "#include <math.h>\n#include <stdio.h>\n#include <time.h>\n"
-    assert inc_old in s, "loudness.c includes layout changed"
-    s = s.replace(inc_old, inc_new, 1)
+    inc_new = "#include <math.h>\n#include <stdio.h>\n"
+    if inc_new not in s:
+        assert inc_old in s, "loudness.c includes layout changed"
+        s = s.replace(inc_old, inc_new, 1)
 
-    gain_variants = [
-        '''  float gain = -(volume - config.loudness_reference_volume_db) * 0.5;
-  if (gain < 0) {
-    gain = 0;
-  }''',
-        '''  // DINGDONG_BASS_SHELF: broad low shelf for the small mono speaker.
-  float gain = -(volume - config.loudness_reference_volume_db) * 0.4;
-  if (gain < 0) {
-    gain = 0;
-  }
-  if (gain > 5.0) {
-    gain = 5.0;
-  }''',
-    ]
-    gain_new = '''  // DINGDONG_EQ_DEVICE_VOLUME: fixed low shelf for the small mono speaker.
-  // ~10 dB measured roll-off below 300 Hz; always lift +6 dB below 250 Hz
-  // regardless of AirPlay volume (headroom make-up is applied in
-  // loudness_process_blocks).
+    new_fn = """void _loudness_set_volume(loudness_processor_static *p, float volume,
+                          unsigned int sample_rate) {
+  // DINGDONG_EQ_DEVICE_VOLUME: fixed +6 dB low shelf below 250 Hz for the
+  // small mono speaker (measured response is ~10 dB down below 300 Hz).
+  // RBJ Audio EQ Cookbook low-shelf biquad, Q = 0.707.
   (void)volume;
-  float gain = 6.0;'''
-    done = False
-    for g in gain_variants:
-        if g in s:
-            s = s.replace(g, gain_new, 1)
-            done = True
-            break
-    assert done, "loudness.c gain formula layout changed"
+  const float gain_db = 6.0f;
+  const float Fc = 250.0f;
+  const float Q = 0.7071f;
+  float Fs = (float)sample_rate;
+  float A, w0, cos_w0, sin_w0, alpha, sqrt_A2alpha;
+  float b0, b1, b2, a0, a1, a2;
 
-    filter_variants = [
-        '''  float Fc = 10.0;
-  float Q = 0.5;''',
-        '''  // DINGDONG_BASS_SHELF
-  float Fc = 220.0;
-  float Q = 0.7;''',
-    ]
-    filter_new = '''  float Fc = 250.0;
-  float Q = 0.7;'''
-    done = False
-    for f in filter_variants:
-        if f in s:
-            s = s.replace(f, filter_new, 1)
-            done = True
-            break
-    assert done, "loudness.c filter constants layout changed"
+  if (sample_rate == 0) {
+    p->a0 = 1.0f;
+    p->a1 = 0.0f;
+    p->a2 = 0.0f;
+    p->b1 = 0.0f;
+    p->b2 = 0.0f;
+    return;
+  }
+
+  A = powf(10.0f, gain_db / 40.0f);
+  w0 = 2.0f * (float)M_PI * Fc / Fs;
+  cos_w0 = cosf(w0);
+  sin_w0 = sinf(w0);
+  alpha = sin_w0 / (2.0f * Q);
+  sqrt_A2alpha = 2.0f * sqrtf(A) * alpha;
+
+  b0 = A * ((A + 1.0f) - (A - 1.0f) * cos_w0 + sqrt_A2alpha);
+  b1 = 2.0f * A * ((A - 1.0f) - (A + 1.0f) * cos_w0);
+  b2 = A * ((A + 1.0f) - (A - 1.0f) * cos_w0 - sqrt_A2alpha);
+  a0 = (A + 1.0f) + (A - 1.0f) * cos_w0 + sqrt_A2alpha;
+  a1 = -2.0f * ((A - 1.0f) + (A + 1.0f) * cos_w0);
+  a2 = (A + 1.0f) + (A - 1.0f) * cos_w0 - sqrt_A2alpha;
+
+  p->a0 = b0 / a0;
+  p->a1 = b1 / a0;
+  p->a2 = b2 / a0;
+  p->b1 = a1 / a0;
+  p->b2 = a2 / a0;
+  debug(2, "DINGDONG low shelf %.1f dB @ %.0f Hz (Fs %u)", gain_db, Fc, sample_rate);
+}
+"""
+    fn_re = re.compile(
+        r"void _loudness_set_volume\(loudness_processor_static \*p, float volume, unsigned int sample_rate\) \{.*?\n\}\n",
+        re.S,
+    )
+    m = fn_re.search(s)
+    assert m, "loudness.c set_volume function layout changed"
+    s = s[: m.start()] + new_fn + s[m.end() :]
 
     anchor = "static loudness_processor_static lps = {0.0, 0.0, 0.0, 0.0, 0.0};\n"
-    helper = anchor + '''
+    helper = anchor + """
 // DINGDONG_EQ_DEVICE_VOLUME: level file written by ringvol.
 #define DINGDONG_VOLUME_FILE "/data/opt/shairport/run/volume.level"
 #define DINGDONG_VOLUME_MAX 12
@@ -502,16 +510,17 @@ static float ddingdong_device_volume_gain(void) {
   }
   return cached_gain;
 }
-'''
-    assert anchor in s, "loudness.c lps declaration layout changed"
-    s = s.replace(anchor, helper, 1)
+"""
+    if "DINGDONG_VOLUME_FILE" not in s:
+        assert anchor in s, "loudness.c lps declaration layout changed"
+        s = s.replace(anchor, helper, 1)
 
-    ret_old = '''  p->i2 = p->i1;
+    ret_old = """  p->i2 = p->i1;
   p->i1 = i0;
 
   return o0;
-}'''
-    ret_new = '''  p->i2 = p->i1;
+}"""
+    ret_new = """  p->i2 = p->i1;
   p->i1 = i0;
 
   // Avoid wrap-around on loud peaks with the +6 dB shelf.
@@ -520,11 +529,11 @@ static float ddingdong_device_volume_gain(void) {
   if (o0 < -2147483000.0f)
     o0 = -2147483000.0f;
   return o0;
-}'''
+}"""
     assert ret_old in s, "loudness.c process tail layout changed"
     s = s.replace(ret_old, ret_new, 1)
 
-    blocks_old = '''void loudness_process_blocks(float *fbufs, unsigned int channel_length,
+    blocks_old = """void loudness_process_blocks(float *fbufs, unsigned int channel_length,
                              unsigned int number_of_channels, float gain) {
   unsigned int channel_number, sample_index;
   float *sample_pointer = fbufs;
@@ -534,8 +543,8 @@ static float ddingdong_device_volume_gain(void) {
       sample_pointer++;
     }
   }
-}'''
-    blocks_new = '''void loudness_process_blocks(float *fbufs, unsigned int channel_length,
+}"""
+    blocks_new = """void loudness_process_blocks(float *fbufs, unsigned int channel_length,
                              unsigned int number_of_channels, float gain) {
   unsigned int channel_number, sample_index;
   float *sample_pointer = fbufs;
@@ -549,7 +558,7 @@ static float ddingdong_device_volume_gain(void) {
       sample_pointer++;
     }
   }
-}'''
+}"""
     assert blocks_old in s, "loudness.c process_blocks layout changed"
     s = s.replace(blocks_old, blocks_new, 1)
 
