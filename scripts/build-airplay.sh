@@ -487,6 +487,11 @@ install -m 755 "$LOCAL/bin/shairport-sync" "$BUNDLE/bin/shairport-sync"
 if [ "$MODE" = "airplay2" ]; then
   install -m 755 "$LOCAL/bin/nqptp" "$BUNDLE/bin/nqptp"
 fi
+
+log "Building ringvol volume-key/LED daemon"
+"$CROSS_GCC" $CROSS_CPU_FLAGS --sysroot="$SYSROOT" -O2 -Wall -Wextra \
+  -o "$BUNDLE/bin/ringvol" "$REPO_DIR/deploy/airplay/src/ringvol.c" \
+  || die "ringvol build failed"
 "$CROSS_STRIP" --strip-unneeded "$BUNDLE/bin/"*
 
 # ALSA configuration (needed if the device rootfs lacks /usr/share/alsa)
@@ -506,7 +511,7 @@ python3 "$SCRIPT_DIR/collect-libs.py" \
   --sysroot "$SYSROOT" \
   --local-lib "$LOCAL/lib" \
   --out "$BUNDLE/lib" \
-  "$BUNDLE/bin/shairport-sync" $([ "$MODE" = "airplay2" ] && echo "$BUNDLE/bin/nqptp")
+  "$BUNDLE/bin/shairport-sync" "$BUNDLE/bin/ringvol" $([ "$MODE" = "airplay2" ] && echo "$BUNDLE/bin/nqptp")
 
 # Strip bundled libraries (they are regular files, not symlinks).
 find "$BUNDLE/lib" -type f -name '*.so*' -exec "$CROSS_STRIP" --strip-unneeded {} + 2>/dev/null || true

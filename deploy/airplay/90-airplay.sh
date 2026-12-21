@@ -20,6 +20,7 @@ rotate_log() {
 rotate_logs() {
     rotate_log "$LOGDIR/shairport-sync.log"
     rotate_log "$LOGDIR/nqptp.log"
+    rotate_log "$LOGDIR/ringvol.log"
 }
 
 [ -x "$BASE/bin/shairport-sync" ] || exit 0
@@ -120,6 +121,12 @@ start_services() {
     if ! is_running shairport-sync; then
         run_bundled "$BASE/bin/shairport-sync" -c "$CONF" </dev/null >>"$LOGDIR/shairport-sync.log" 2>&1 &
         echo $! > "$RUNDIR/shairport-sync.pid"
+    fi
+    if [ -x "$BASE/bin/ringvol" ]; then
+        if ! is_running ringvol; then
+            run_bundled "$BASE/bin/ringvol" </dev/null >>"$LOGDIR/ringvol.log" 2>&1 &
+            echo $! > "$RUNDIR/ringvol.pid"
+        fi
     fi
 }
 
