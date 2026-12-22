@@ -1027,6 +1027,94 @@ if "DINGDONG_AP2_PAUSE_FLUSH" not in s:
     open(rtsp_p, "w", encoding="utf-8").write(s)
 PY
 
+# DINGDONG_DIAG_PAUSE2 (temporary diagnostics for third-party app pause):
+#  - log every incoming RTSP request at level 2 with the (now working) elapsed
+#    timestamp so TEARDOWN/SETUP arrival is visible with verbosity 2;
+#  - remember when the last decrypted realtime audio packet arrived and report
+#    the gap at player_stop, to tell whether the sender stopped audio before
+#    or only together with the pause request;
+#  - apply diagnostics.log_show_time_* to the debug module (upstream 5.8.2
+#    stores them in config but only calls debug_init() with hard-coded values).
+python3 - "$SRC_DIR/player.h" "$SRC_DIR/rtp.c" "$SRC_DIR/player.c" \
+  "$SRC_DIR/rtsp.c" "$SRC_DIR/shairport.c" <<'PY'
+import sys
+
+player_h, rtp_c, player_c, rtsp_c, shairport_c = sys.argv[1:6]
+
+s = open(player_h, encoding="utf-8").read()
+if "diag_last_realtime_audio_packet_ns" not in s:
+    old = '''  uint64_t playstart;
+  uint64_t connection_start_time;'''
+    new = '''  uint64_t playstart;
+  uint64_t diag_last_realtime_audio_packet_ns; // DINGDONG_DIAG_PAUSE2
+  uint64_t connection_start_time;'''
+    assert old in s, "player.h playstart layout changed"
+    s = s.replace(old, new, 1)
+    open(player_h, "w", encoding="utf-8").write(s)
+
+s = open(rtp_c, encoding="utf-8").read()
+if "DINGDONG_DIAG_PAUSE2" not in s:
+    old = '''      player_put_packet(ALAC_44100_S16_2, sequence_number, timestamp, m, plen, 0, 0,
+                        conn, sequence_number); // 0 = no mute, 0 = non discontinuous
+    } else {'''
+    new = '''      player_put_packet(ALAC_44100_S16_2, sequence_number, timestamp, m, plen, 0, 0,
+                        conn, sequence_number); // 0 = no mute, 0 = non discontinuous
+      // DINGDONG_DIAG_PAUSE2: remember when audio packets last arrived.
+      conn->diag_last_realtime_audio_packet_ns = get_absolute_time_in_ns();
+    } else {'''
+    assert old in s, "rtp.c decipher_player_put_packet layout changed"
+    s = s.replace(old, new, 1)
+    open(rtp_c, "w", encoding="utf-8").write(s)
+
+s = open(player_c, encoding="utf-8").read()
+if "DINGDONG_DIAG_PAUSE2" not in s:
+    old = '''  debug(2, "Connection %d: player_stop.", conn->connection_number);
+  int response = 0; // okay'''
+    new = '''  debug(2, "Connection %d: player_stop.", conn->connection_number);
+  // DINGDONG_DIAG_PAUSE2: report how long ago the last realtime audio packet arrived.
+  if (conn->diag_last_realtime_audio_packet_ns != 0) {
+    uint64_t diag_now = get_absolute_time_in_ns();
+    uint64_t diag_since = diag_now - conn->diag_last_realtime_audio_packet_ns;
+    debug(2,
+          "Connection %d: player_stop: %" PRIu64 " ms since last realtime audio packet.",
+          conn->connection_number, diag_since / 1000000);
+  }
+  int response = 0; // okay'''
+    assert old in s, "player.c player_stop layout changed"
+    s = s.replace(old, new, 1)
+    open(player_c, "w", encoding="utf-8").write(s)
+
+s = open(rtsp_c, encoding="utf-8").read()
+if "DINGDONG_DIAG_PAUSE2" not in s:
+    old = '''    reply = rtsp_read_request(conn, &req);
+    if (reply == rtsp_read_request_response_ok) {
+      pthread_cleanup_push(msg_cleanup_function, (void *)&req);'''
+    new = '''    reply = rtsp_read_request(conn, &req);
+    if (reply == rtsp_read_request_response_ok) {
+      // DINGDONG_DIAG_PAUSE2: log each incoming RTSP request method on arrival.
+      debug(2, "Connection %d: RTSP request received: %s %s", conn->connection_number,
+            req->method, req->path);
+      pthread_cleanup_push(msg_cleanup_function, (void *)&req);'''
+    assert old in s, "rtsp.c rtsp_read_request layout changed"
+    s = s.replace(old, new, 1)
+    open(rtsp_c, "w", encoding="utf-8").write(s)
+
+s = open(shairport_c, encoding="utf-8").read()
+if "DINGDONG_DIAG_TIMEFIX" not in s:
+    old = '''      /* Get the statistics setting. */
+      if (config_lookup_string(config.cfg, "diagnostics.statistics", &str)) {'''
+    new = '''      // DINGDONG_DIAG_TIMEFIX: push the log timestamp options into the debug module.
+      set_show_elapsed_time(config.debugger_show_elapsed_time);
+      set_show_relative_time(config.debugger_show_relative_time);
+      set_show_file_and_line(config.debugger_show_file_and_line);
+
+      /* Get the statistics setting. */
+      if (config_lookup_string(config.cfg, "diagnostics.statistics", &str)) {'''
+    assert old in s, "shairport.c diagnostics layout changed"
+    s = s.replace(old, new, 1)
+    open(shairport_c, "w", encoding="utf-8").write(s)
+PY
+
 [ -x configure ] || autoreconf -fi >"$WORK_DIR/logs/shairport-autoreconf.log" 2>&1
 
 # The SDK's util-linux 2.30 libuuid has no uuid_generate_sha1(), which AirPlay 2
