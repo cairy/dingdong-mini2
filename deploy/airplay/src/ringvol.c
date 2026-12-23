@@ -81,11 +81,11 @@ typedef struct {
     int sleep_led_r;
     int sleep_led_g;
     int sleep_led_b;
-    int sleep_led_index;       /* LED ring position (0..11) for sleep/mute */
+    int sleep_led_index;       /* LED ring position 0..11; 8 = next to moon key */
 } ringvol_config;
 
 static ringvol_config cfg = {
-    22 * 60, 7 * 60, 10, 5, 1500, 248, 249, 30, 60, 100, 0
+    22 * 60, 7 * 60, 10, 5, 1500, 248, 249, 30, 60, 100, 8
 };
 
 static volatile sig_atomic_t stop_flag = 0;
