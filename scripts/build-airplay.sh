@@ -603,6 +603,16 @@ if "DINGDONG_SOFT_FADE" not in s:
 // again on silence before dropping the PCM.
 #define DD_AMP_SWITCH "/sys/class/accdet/accdet/switch_attrs/switch_control"
 #define DD_AMP_SETTLE_MS 35
+// DINGDONG_MUTE_RAMP: local mute from the moon key via a flag file. Fade the
+// output to zero, switch the amp off after the queued audio has drained, and
+// fade back in when the flag disappears.
+#define DD_MUTE_FILE "/data/opt/shairport/run/muted"
+#define DD_MUTE_RAMP_MS 25
+static int dd_mute_target = 1; // 1 audible, 0 muted
+static int dd_mute_gain_q16 = 65536;
+static uint64_t dd_mute_next_check_ms = 0;
+static uint64_t dd_mute_amp_off_at_ms = 0;
+static int dd_mute_amp_off_pending = 0;
 static int dd_amp_is_on = -1;
 static int dd_amp_pending_on = 0;
 static int dd_amp_stream_started = 0;
@@ -631,6 +641,7 @@ static void dd_amp_set(int on) {
 static void dd_amp_force_off(void) {
   dd_amp_pending_on = 0;
   dd_amp_stream_started = 0;
+  dd_mute_amp_off_pending = 0;
   if (dd_amp_is_on != 0)
     dd_amp_set(0);
 }
@@ -639,6 +650,7 @@ static void dd_amp_mute_before_drop(void) {
   int was_on = (dd_amp_is_on != 0);
   dd_amp_pending_on = 0;
   dd_amp_stream_started = 0;
+  dd_mute_amp_off_pending = 0;
   if (was_on) {
     dd_amp_set(0);
     usleep(20000); // let the amp shut down before DAPM powers the codec down
@@ -655,6 +667,8 @@ static void dd_amp_maybe_enable(void) {
 }
 
 static void dd_amp_note_written(void) {
+  if (dd_mute_target == 0)
+    return;
   if ((dd_amp_stream_started == 0) && (alsa_handle != NULL) &&
       (snd_pcm_state(alsa_handle) == SND_PCM_STATE_RUNNING)) {
     dd_amp_stream_started = 1;
@@ -663,6 +677,13 @@ static void dd_amp_note_written(void) {
     debug(1, "alsa: dingdong amp: stream running, enabling amp in %d ms.",
           DD_AMP_SETTLE_MS);
   }
+}
+
+static void dd_mute_reset(void) {
+  dd_mute_target = 1;
+  dd_mute_gain_q16 = 65536;
+  dd_mute_amp_off_pending = 0;
+  dd_mute_next_check_ms = 0;
 }
 
 static int16_t dd_fade_hist[DD_FADE_HIST_FRAMES * 2]; // S16_LE stereo frames
@@ -743,6 +764,80 @@ static void dd_fade_apply_in(void *buf, int frames) {
       debug(1, "alsa: dingdong fade: fade-in complete.");
       break;
     }
+  }
+}
+
+static void dd_mute_apply(void *buf, int samples) {
+  int16_t *p = (int16_t *)buf;
+  int i, total, step;
+  uint64_t now;
+  if (!dd_fade_format_ok() || (samples <= 0))
+    return;
+  now = dd_amp_now_ms();
+  if (now >= dd_mute_next_check_ms) {
+    int muted = (access(DD_MUTE_FILE, F_OK) == 0);
+    dd_mute_next_check_ms = now + 20;
+    if (muted && (dd_mute_target != 0)) {
+      dd_mute_target = 0;
+      dd_mute_amp_off_pending = 0;
+      dd_amp_pending_on = 0;
+      debug(1, "alsa: dingdong mute: fading out.");
+    } else if (!muted && (dd_mute_target != 1)) {
+      dd_mute_target = 1;
+      dd_mute_amp_off_pending = 0;
+      if (dd_amp_is_on != 1)
+        dd_amp_set(1);
+      dd_amp_stream_started = 1;
+      dd_amp_pending_on = 0;
+      debug(1, "alsa: dingdong mute: fading in.");
+    }
+  }
+  if (dd_mute_amp_off_pending && (dd_mute_target == 0) &&
+      (dd_mute_gain_q16 == 0) && (now >= dd_mute_amp_off_at_ms)) {
+    dd_mute_amp_off_pending = 0;
+    dd_amp_set(0);
+    dd_amp_pending_on = 0;
+    dd_amp_stream_started = 0;
+    debug(1, "alsa: dingdong mute: amp off.");
+  }
+  if ((dd_mute_target == 1) && (dd_mute_gain_q16 == 65536))
+    return;
+  total = (int)(((uint64_t)RATE_FROM_ENCODED_FORMAT(current_encoded_output_format) *
+                 DD_MUTE_RAMP_MS) / 1000);
+  if (total < 16)
+    total = 16;
+  step = 65536 / total;
+  if (step < 1)
+    step = 1;
+  for (i = 0; i < samples; i++) {
+    if (dd_mute_target == 0) {
+      if (dd_mute_gain_q16 > 0) {
+        dd_mute_gain_q16 -= step;
+        if (dd_mute_gain_q16 < 0)
+          dd_mute_gain_q16 = 0;
+      }
+    } else if (dd_mute_gain_q16 < 65536) {
+      dd_mute_gain_q16 += step;
+      if (dd_mute_gain_q16 > 65536)
+        dd_mute_gain_q16 = 65536;
+    }
+    if (dd_mute_gain_q16 != 65536) {
+      int64_t gm = dd_mute_gain_q16;
+      p[i * 2] = (int16_t)(((int64_t)p[i * 2] * gm) >> 16);
+      p[i * 2 + 1] = (int16_t)(((int64_t)p[i * 2 + 1] * gm) >> 16);
+    }
+  }
+  if ((dd_mute_target == 0) && (dd_mute_gain_q16 == 0) &&
+      !dd_mute_amp_off_pending && (dd_amp_is_on == 1)) {
+    snd_pcm_sframes_t delay_frames = 0;
+    unsigned int rate = RATE_FROM_ENCODED_FORMAT(current_encoded_output_format);
+    if ((rate == 0) || (snd_pcm_delay(alsa_handle, &delay_frames) != 0) ||
+        (delay_frames < 0))
+      delay_frames = 0;
+    dd_mute_amp_off_at_ms = dd_amp_now_ms() +
+        (uint64_t)((((uint64_t)delay_frames + (uint64_t)samples) * 1000ULL) /
+                   (rate ? rate : 44100)) + 25;
+    dd_mute_amp_off_pending = 1;
   }
 }
 
@@ -854,6 +949,7 @@ static int do_play(void *buf, int samples) {
         dd_fade_arm_in();
       }
       dd_fade_apply_in(buf, samples);
+      dd_mute_apply(buf, samples);
       debug(4, "alsa: write %d frames.", samples);
       ret = alsa_pcm_write(alsa_handle, buf, samples);'''
     assert old in s, "audio_alsa.c do_play write layout changed"
@@ -875,6 +971,7 @@ static int do_play(void *buf, int samples) {
     old = '''      frames_sent_for_playing = 0;
       debug(3, "alsa: do_open() -- alsa_backend_state => abm_connected");'''
     new = '''      frames_sent_for_playing = 0;
+      dd_mute_reset();
       dd_fade_reset_history();
       dd_fade_arm_in();
       debug(3, "alsa: do_open() -- alsa_backend_state => abm_connected");'''
@@ -892,6 +989,7 @@ static int do_play(void *buf, int samples) {
     old = '''    alsa_handle = NULL;
     alsa_handle_status = -ENODEV; // no device open'''
     new = '''    alsa_handle = NULL;
+    dd_mute_reset();
     dd_fade_reset_history();
     alsa_handle_status = -ENODEV; // no device open'''
     assert old in s, "audio_alsa.c do_close tail layout changed"
@@ -960,6 +1058,7 @@ static int do_play(void *buf, int samples) {
     new = '''  if (alsa_handle == NULL) {
     debug(3, "alsa: do_open() -- opening the output device");
     dd_amp_force_off();
+    dd_mute_reset();
     ret = open_alsa_device();'''
     assert old in s, "audio_alsa.c do_open head layout changed"
     s = s.replace(old, new, 1)
@@ -1124,6 +1223,7 @@ if [ -d "$SYSROOT/usr/share/alsa" ]; then
 fi
 
 cp "$REPO_DIR/deploy/airplay/shairport-sync.conf" "$BUNDLE/etc/shairport-sync.conf"
+cp "$REPO_DIR/deploy/airplay/ringvol.conf" "$BUNDLE/etc/ringvol.conf"
 cp "$REPO_DIR/deploy/airplay/install.sh" "$BUNDLE/install.sh"
 cp "$REPO_DIR/deploy/airplay/90-airplay.sh" "$BUNDLE/boot.d/90-airplay.sh"
 cp "$REPO_DIR/deploy/airplay/10-time-sync.sh" "$BUNDLE/boot.d/10-time-sync.sh"

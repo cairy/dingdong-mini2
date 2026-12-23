@@ -114,16 +114,20 @@ watchdog_running() {
 }
 
 start_services() {
-    if [ -x "$BASE/bin/nqptp" ]; then
-        if ! is_running nqptp; then
-            run_bundled "$BASE/bin/nqptp" </dev/null >>"$LOGDIR/nqptp.log" 2>&1 &
-            echo $! > "$RUNDIR/nqptp.pid"
-            sleep 1
+    # While sleeping, only keep ringvol alive so the moon key can wake the
+    # device; AirPlay and NQPTP stay stopped.
+    if [ ! -f "$RUNDIR/sleeping" ]; then
+        if [ -x "$BASE/bin/nqptp" ]; then
+            if ! is_running nqptp; then
+                run_bundled "$BASE/bin/nqptp" </dev/null >>"$LOGDIR/nqptp.log" 2>&1 &
+                echo $! > "$RUNDIR/nqptp.pid"
+                sleep 1
+            fi
         fi
-    fi
-    if ! is_running shairport-sync; then
-        run_bundled "$BASE/bin/shairport-sync" -c "$CONF" </dev/null >>"$LOGDIR/shairport-sync.log" 2>&1 &
-        echo $! > "$RUNDIR/shairport-sync.pid"
+        if ! is_running shairport-sync; then
+            run_bundled "$BASE/bin/shairport-sync" -c "$CONF" </dev/null >>"$LOGDIR/shairport-sync.log" 2>&1 &
+            echo $! > "$RUNDIR/shairport-sync.pid"
+        fi
     fi
     if [ -x "$BASE/bin/ringvol" ]; then
         if ! is_running ringvol; then
@@ -131,6 +135,21 @@ start_services() {
             echo $! > "$RUNDIR/ringvol.pid"
         fi
     fi
+}
+
+stop_services() {
+    for name in shairport-sync nqptp; do
+        if is_running "$name"; then
+            kill "$(cat "$RUNDIR/$name.pid" 2>/dev/null)" 2>/dev/null || true
+        fi
+    done
+    sleep 1
+    for name in shairport-sync nqptp; do
+        if is_running "$name"; then
+            kill -9 "$(cat "$RUNDIR/$name.pid" 2>/dev/null)" 2>/dev/null || true
+        fi
+        rm -f "$RUNDIR/$name.pid"
+    done
 }
 
 # Only fall back to the bundled ALSA data if the rootfs has no ALSA config.
@@ -143,6 +162,25 @@ if command -v iw >/dev/null 2>&1; then
     iw dev wlan0 set power_save off 2>/dev/null || true
 fi
 
+case "$1" in
+    stop)
+        # ringvol calls this when entering sleep (the "sleeping" flag is
+        # already present, so the watchdog will not restart AirPlay).
+        stop_services
+        exit 0
+        ;;
+    start)
+        # ringvol calls this to wake from sleep.
+        rm -f "$RUNDIR/sleeping"
+        rotate_logs
+        start_services
+        if ! watchdog_running; then
+            /bin/sh "$0" watchdog </dev/null >/dev/null 2>&1 &
+        fi
+        exit 0
+        ;;
+esac
+
 if [ "$1" = "watchdog" ]; then
     echo $$ > "$RUNDIR/watchdog.pid"
     while :; do
@@ -154,6 +192,8 @@ if [ "$1" = "watchdog" ]; then
     done
 fi
 
+# Normal boot / manual start: always come up awake.
+rm -f "$RUNDIR/sleeping"
 rotate_logs
 start_services
 

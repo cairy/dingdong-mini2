@@ -9,6 +9,7 @@ set -eu
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 DEST=/data/opt/shairport
 CONF=/data/etc/shairport-sync.conf
+RVCONF=/data/etc/ringvol.conf
 HOOK=/data/etc/boot.d/90-airplay.sh
 
 if [ "$(id -u)" != "0" ]; then
@@ -36,7 +37,31 @@ if [ ! -f "$CONF" ]; then
     echo "Installed config: $CONF"
 else
     cp "$DEST/etc/shairport-sync.conf" "$CONF.new"
-    echo "Kept existing $CONF (new sample saved as $CONF.new)"
+    if ! grep -q "ringvol hook" "$CONF"; then
+        cat >> "$CONF" <<'RINGVOL_HOOKS'
+
+// Added by install.sh: ringvol playback state hooks for mute/sleep control.
+sessioncontrol =
+{
+    run_this_before_entering_active_state = "/data/opt/shairport/lib/ld-2.26.so --library-path /data/opt/shairport/lib /data/opt/shairport/bin/ringvol hook playing";
+    run_this_after_exiting_active_state = "/data/opt/shairport/lib/ld-2.26.so --library-path /data/opt/shairport/lib /data/opt/shairport/bin/ringvol hook stopped";
+    active_state_timeout = 0.0;
+    wait_for_completion = "yes";
+};
+RINGVOL_HOOKS
+        echo "Updated $CONF with ringvol sessioncontrol hooks"
+    else
+        echo "Kept existing $CONF (new sample saved as $CONF.new)"
+    fi
+fi
+
+if [ ! -f "$RVCONF" ]; then
+    cp "$DEST/etc/ringvol.conf" "$RVCONF"
+    chmod 644 "$RVCONF"
+    echo "Installed config: $RVCONF"
+else
+    cp "$DEST/etc/ringvol.conf" "$RVCONF.new"
+    echo "Kept existing $RVCONF (new sample saved as $RVCONF.new)"
 fi
 
 for f in "$DEST/boot.d/"*.sh; do
