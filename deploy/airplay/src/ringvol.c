@@ -409,11 +409,13 @@ static int in_night_window(time_t t) {
 }
 
 static int night_sleep_light_due(time_t t) {
-    if (!in_night_window(t))
-        return 0;
     if (sleep_start_epoch <= 0)
         return 0;
-    return (t - sleep_start_epoch) >= (time_t)cfg.night_off_minutes * 60;
+    if ((t - sleep_start_epoch) < (time_t)cfg.night_off_minutes * 60)
+        return 0;
+    /* Turn off if the sleep overlaps the night window (also covers a sleep
+     * started just before the window ends, e.g. 06:55 -> off at 07:05). */
+    return in_night_window(t) || in_night_window(sleep_start_epoch);
 }
 
 static void show_steady(int force) {
