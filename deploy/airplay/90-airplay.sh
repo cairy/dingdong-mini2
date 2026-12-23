@@ -29,12 +29,16 @@ mkdir -p "$LOGDIR" "$RUNDIR"
 # Turn off the top LED ring. The kernel LED driver leaves it lit on boot;
 # this 48-byte "CloseLight" command is what the stock daemon wrote to the
 # /dev/leds_control misc device (opcode 0x23 = 35, 0x01, 0x01, then zeros).
-if [ -c /dev/leds_control ]; then
-    LEDCMD="$RUNDIR/ledoff-cmd.bin"
-    { printf '\043\001\001'; dd if=/dev/zero bs=45 count=1 2>/dev/null; } > "$LEDCMD"
-    cat "$LEDCMD" > /dev/leds_control 2>/dev/null || true
-    rm -f "$LEDCMD"
-fi
+# Only run on normal boot: "stop"/"start" are invoked by ringvol and must
+# not clear the sleep/mute indicator LED.
+close_led_ring() {
+    if [ -c /dev/leds_control ]; then
+        LEDCMD="$RUNDIR/ledoff-cmd.bin"
+        { printf '\043\001\001'; dd if=/dev/zero bs=45 count=1 2>/dev/null; } > "$LEDCMD"
+        cat "$LEDCMD" > /dev/leds_control 2>/dev/null || true
+        rm -f "$LEDCMD"
+    fi
+}
 
 if [ ! -f "$CONF" ]; then
     echo "$(date) missing $CONF, not starting" >> "$LOGDIR/boot.log"
@@ -194,6 +198,7 @@ fi
 
 # Normal boot / manual start: always come up awake.
 rm -f "$RUNDIR/sleeping"
+close_led_ring
 rotate_logs
 start_services
 
