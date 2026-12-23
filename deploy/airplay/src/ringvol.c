@@ -7,7 +7,7 @@
  * Volume is stored as 12 discrete levels matching the 12 ring LEDs, so
  * every key press adds or removes exactly one lit LED (stock-style bar):
  *   level 1..12  = -22 dB .. 0 dB in 2 dB steps
- *   muted        = separate "muted" flag file, single low-bright pale blue LED
+ *   muted        = separate "muted" flag file, single low-bright LED
  * The level is written to VOLUME_LEVEL_FILE and applied by shairport-sync's
  * patched loudness stage. The mute flag and sleeping flag are read by the
  * patched ALSA backend / boot script.
@@ -19,7 +19,8 @@
  *   long press                  = reset volume to 12 (and wake/unmute)
  * If a muted stream ends, sleep is entered after mute_sleep_delay_seconds.
  *
- * Sleep LED: single low-bright pale blue LED. During the configured night
+ * Sleep LED: single low-bright LED at sleep_led_index (default 8, the LED
+ * next to the moon key), RGB default 3/3/3. During the configured night
  * window (default 22:00-07:00) it turns completely off after
  * night_off_minutes (default 10) of sleep.
  *
@@ -85,7 +86,7 @@ typedef struct {
 } ringvol_config;
 
 static ringvol_config cfg = {
-    22 * 60, 7 * 60, 10, 5, 1500, 248, 249, 30, 60, 100, 8
+    22 * 60, 7 * 60, 10, 5, 1500, 248, 249, 3, 3, 3, 8
 };
 
 static volatile sig_atomic_t stop_flag = 0;
