@@ -81,10 +81,11 @@ typedef struct {
     int sleep_led_r;
     int sleep_led_g;
     int sleep_led_b;
+    int sleep_led_index;       /* LED ring position (0..11) for sleep/mute */
 } ringvol_config;
 
 static ringvol_config cfg = {
-    22 * 60, 7 * 60, 10, 5, 1500, 248, 249, 30, 60, 100
+    22 * 60, 7 * 60, 10, 5, 1500, 248, 249, 30, 60, 100, 0
 };
 
 static volatile sig_atomic_t stop_flag = 0;
@@ -189,6 +190,8 @@ static void load_config(void) {
             cfg.moon_key = atoi(v);
         } else if (!strcmp(k, "o_key")) {
             cfg.o_key = atoi(v);
+        } else if (!strcmp(k, "sleep_led_index")) {
+            cfg.sleep_led_index = atoi(v);
         } else if (!strcmp(k, "sleep_led_r")) {
             cfg.sleep_led_r = atoi(v);
         } else if (!strcmp(k, "sleep_led_g")) {
@@ -210,15 +213,18 @@ static void load_config(void) {
     if (cfg.sleep_led_g > 255) cfg.sleep_led_g = 255;
     if (cfg.sleep_led_b < 0) cfg.sleep_led_b = 0;
     if (cfg.sleep_led_b > 255) cfg.sleep_led_b = 255;
+    if (cfg.sleep_led_index < 0) cfg.sleep_led_index = 0;
+    if (cfg.sleep_led_index >= VOL_LEVELS) cfg.sleep_led_index = VOL_LEVELS - 1;
 }
 
 static void led_write(const unsigned char *buf, size_t len) {
     int fd = open(LED_DEV, O_WRONLY | O_CLOEXEC);
     if (fd >= 0) {
-        if (write(fd, buf, len) < 0) {
-            /* best effort */
-        }
+        if (write(fd, buf, len) < 0)
+            logmsg("led write failed: %s", strerror(errno));
         close(fd);
+    } else {
+        logmsg("led open failed: %s", strerror(errno));
     }
 }
 
@@ -241,19 +247,27 @@ static void led_off(void) {
     led_write(stop, sizeof(stop));
 }
 
-static void led_show_single_blue(void) {
+static void led_show_single_at(int idx) {
     unsigned char pkt[48];
 
+    if (idx < 0)
+        idx = 0;
+    if (idx >= VOL_LEVELS)
+        idx = VOL_LEVELS - 1;
     memset(pkt, 0, sizeof(pkt));
     pkt[0] = 35;
     pkt[1] = 0;
     pkt[2] = 1;
     pkt[3] = 0;
     /* Hardware order is BGR; config uses RGB. */
-    pkt[12 + 0] = (unsigned char)cfg.sleep_led_b;
-    pkt[12 + 1] = (unsigned char)cfg.sleep_led_g;
-    pkt[12 + 2] = (unsigned char)cfg.sleep_led_r;
+    pkt[12 + idx * 3 + 0] = (unsigned char)cfg.sleep_led_b;
+    pkt[12 + idx * 3 + 1] = (unsigned char)cfg.sleep_led_g;
+    pkt[12 + idx * 3 + 2] = (unsigned char)cfg.sleep_led_r;
     led_write(pkt, sizeof(pkt));
+}
+
+static void led_show_single_blue(void) {
+    led_show_single_at(cfg.sleep_led_index);
 }
 
 static void led_show_volume(int level) {
@@ -689,6 +703,14 @@ int main(int argc, char **argv) {
 
     if (argc >= 3 && strcmp(argv[1], "test") == 0) {
         run_test(atoi(argv[2]));
+        return 0;
+    }
+
+    if (argc >= 3 && strcmp(argv[1], "testidx") == 0) {
+        load_config();
+        led_show_single_at(atoi(argv[2]));
+        usleep(BAR_HOLD_MS * 1000);
+        led_off();
         return 0;
     }
 
