@@ -12,8 +12,8 @@ ref/
 # Device flash backups (raw NAND dumps, extracted partitions) - NEVER commit
 backups/
 
-# Device-specific mtkclient BROM hardware parameter cache - keep with backups
-flashing/hwparam.json
+# Device-specific mtkclient BROM hardware parameter cache (written in cwd) - keep with backups
+hwparam.json
 
 # OS / editor noise
 .DS_Store
