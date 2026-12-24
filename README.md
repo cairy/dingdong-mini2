@@ -7,7 +7,7 @@
 - 在 `/data` 上部署自编译的 Shairport Sync 5.8.2（AirPlay 2，另有 classic AirPlay 构建）
 - 按键 + 12 颗灯环：音量条、月亮键静音/休眠/唤醒、夜间休眠自动灭灯
 - O 键独立灯光控制：开关 + 5 种整环灯效（微光夜灯、呼吸、彩虹流转、流星、烛光），与音量/状态反馈分开设置
-- 局域网 Web 设置页（HTTP 80）：调整灯光、按键/状态反馈并查看状态；休眠时仍可访问
+- 局域网 Web 设置页（HTTP 80，移动端 Tab 布局）：灯光、音量键反馈、休眠/静音指示、运行状态；休眠时仍可访问
 - 针对小喇叭的固定 EQ、12 档软件音量、淡入淡出和功放时序（抑制“噗”声）
 
 > 当前设备已运行 AirPlay 2 模式；CI 同时构建 `airplay2` 和 `classic` 两种压缩包。
@@ -292,12 +292,15 @@ Shairport Sync 5.8.2 源码在构建时打补丁（见 `scripts/build-airplay.sh
   - 月亮键短按：播放中静音 ↔ 恢复；未播放进入休眠；休眠中唤醒并启动 AirPlay/NQPTP
   - 月亮键长按：音量重置到 12 档；如处于静音/休眠会同时解除并唤醒
   - 静音后流结束：等待 `mute_sleep_delay_seconds`（默认 5 秒）无新流后自动进入休眠；未静音的正常停播不进休眠，AirPlay 保持在线
-  - `feedback_enabled` 为独立开关；关闭后音量/月亮键/NQPTP 行为不变，只是不再显示音量条和静音/休眠单灯指示
-  - `feedback_brightness`（0–100%）统一缩放音量条与单灯指示亮度
+  - **音量键反馈** 与 **休眠/静音指示** 完全分开设置（开关与亮度各自独立，均独立于灯光）：
+    - `volume_feedback_enabled` / `volume_feedback_brightness`（0–100%）：琥珀色音量条；`bar_hold_ms` 控制停留时长（默认 2000 ms）
+    - `status_feedback_enabled` / `status_feedback_brightness`（0–100%）：静音/休眠单颗微光 LED 及状态切换确认
+    - 关闭任一项后对应按键功能照常，只是不再显示对应灯光
+  - 兼容旧配置：只有旧的 `feedback_enabled` / `feedback_brightness` 时，两者分别作为上述音量/状态开关和亮度的回退值；写入新键后以新键为准
   - 单颗状态指示：灯环编号 `sleep_led_index`（当前 `8` = 月亮键旁边那颗，硬件实测）；RGB 当前 `3/3/3`（极暗）；休眠时在 `22:00–07:00` 夜间窗口超过 `night_off_minutes`（10 分钟）后熄灭。该夜间自动熄灯只作用于休眠单灯指示，不关闭人为打开的灯光
 - **同时发生时的显示优先级**
   1. 瞬时按键反馈：音量条、状态切换时约 1.5 秒的单灯确认
-  2. 持久单灯状态指示：仅当灯光关闭且反馈开启时显示静音/休眠单灯（休眠遵循夜间自动熄灭）
+  2. 持久单灯状态指示：仅当灯光关闭且 `status_feedback_enabled` 开启时显示静音/休眠单灯（休眠遵循夜间自动熄灭）
   3. 灯光效果：开启时整环显示当前灯效
   4. 全灭
 - 视觉区分：所有灯光模式都至少点亮整环（流星也保留暗底整环）；静音/休眠指示始终是单颗极暗 LED，不会与整环灯光混淆
@@ -306,7 +309,7 @@ Shairport Sync 5.8.2 源码在构建时打补丁（见 `scripts/build-airplay.sh
 
 | 文件 | 说明 |
 | :--- | :--- |
-| `/data/etc/ringvol.conf` | 月亮键/O 键键码（`moon_key=249`、`o_key=237`）、夜间时段、休眠夜间熄灯延时、静音后休眠延时、长按时长、休眠灯 RGB/位置、`feedback_enabled`、`feedback_brightness`、`bar_hold_ms`。修改后重启 `ringvol` 或整机生效 |
+| `/data/etc/ringvol.conf` | 月亮键/O 键键码（`moon_key=249`、`o_key=237`）、夜间时段、休眠夜间熄灯延时、静音后休眠延时、长按时长、休眠灯 RGB/位置、音量反馈 `volume_feedback_enabled`/`volume_feedback_brightness`/`bar_hold_ms`、状态反馈 `status_feedback_enabled`/`status_feedback_brightness`。修改后重启 `ringvol` 或整机生效 |
 | `/data/etc/lighting.conf` | O 键灯光配置：`light_enabled`、`light_mode`、`light_brightness`、`light_speed`。O 键和设置页会自动原子更新并保留注释；手工编辑后重启 `ringvol`（或 `SIGHUP`）生效 |
 | `/data/etc/shairport-sync.conf` | `general`（名称、mono、60 dB tapered 音量）、`alsa`（`hw:0,0`、S16_LE）、`dsp`（loudness 补丁）、`sessioncontrol`（ringvol hooks）等 |
 | `/data/etc/wpa_supplicant.conf` | Wi-Fi 网络配置；由 `dd-wifi` 或手工编辑维护 |
@@ -348,11 +351,11 @@ adb shell 'cat /tmp/custom-boot.log'
 
 - 地址：`http://<音箱IP>/`（端口 80；设备休眠时页面和服务仍在线）
 - 页面仅提供灯光、按键/状态反馈和运行状态；不包含 Wi-Fi、root 密码或系统重刷设置
-- 页面无外部 CDN 依赖，手机可直接打开；切换/滑块修改后立刻写入配置并生效
+- 页面无外部 CDN 依赖，手机可直接打开；顶栏实时胶囊 + 3 个 Tab（灯光 / 反馈 / 状态），一次只显示一屏，支持 `#light`/`#feedback`/`#status` 直接定位与键盘方向键切换；切换/滑块修改后立刻写入配置并生效
 - API（请求体必须 `Content-Type: application/json`）：
-  - `GET /api/status`：音量、播放/静音/休眠状态，以及 `light`、`feedback` 当前设置
+  - `GET /api/status`：音量、播放/静音/休眠状态，以及 `light`、`feedback.volume`、`feedback.status` 当前设置
   - `PUT /api/light`：`{"enabled":bool,"mode":"nightlight|breathe|rainbow|comet|candle","brightness":1-100,"speed":25-200}`，字段可任选
-  - `PUT /api/feedback`：`{"enabled":bool,"brightness":0-100,"bar_hold_ms":300-10000}`，字段可任选
+  - `PUT /api/feedback`：`{"volume_enabled":bool,"volume_brightness":0-100,"bar_hold_ms":300-10000,"status_enabled":bool,"status_brightness":0-100}`，字段可任选（音量键反馈与休眠/静音指示各自独立）
 - `webctl` 只通过 `run/ringvol.sock` 转发设置，不直接写 `/dev/leds_control`；ringvol 仍是唯一 LED 控制者和配置持久化写入者
 - 仅面向可信局域网：无登录/PIN 保护，不要将 80 端口映射到公网；不通过 HTTP 传输 Wi-Fi PSK（配网仍用 `dd-wifi`）
 - 查看访问日志：`adb shell 'tail -n 40 /data/opt/shairport/log/webctl.log'`；服务异常时看护脚本会在 30 秒内拉起

@@ -226,10 +226,11 @@ static int header_has_token(const char *start, size_t len, const char *token) {
 
 static int handle_api_set(int fd, const char *which, const char *body) {
     char raw[128];
-    char cmds[4][128];
+    char cmds[8][128];
     int ncmd = 0;
     char last[RESP_BUF];
     int v;
+    int i;
 
     if (!strcmp(which, "light")) {
         if (json_get(body, "enabled", raw, sizeof(raw)) == 0) {
@@ -264,22 +265,22 @@ static int handle_api_set(int fd, const char *which, const char *body) {
             snprintf(cmds[ncmd++], 128, "SET light_speed %d", v);
         }
     } else {
-        if (json_get(body, "enabled", raw, sizeof(raw)) == 0) {
+        if (json_get(body, "volume_enabled", raw, sizeof(raw)) == 0) {
             if (!strcmp(raw, "true") || !strcmp(raw, "1"))
-                snprintf(cmds[ncmd++], 128, "SET feedback_enabled 1");
+                snprintf(cmds[ncmd++], 128, "SET volume_feedback_enabled 1");
             else if (!strcmp(raw, "false") || !strcmp(raw, "0"))
-                snprintf(cmds[ncmd++], 128, "SET feedback_enabled 0");
+                snprintf(cmds[ncmd++], 128, "SET volume_feedback_enabled 0");
             else {
-                send_error(fd, 400, "Bad Request", "invalid enabled value");
+                send_error(fd, 400, "Bad Request", "invalid volume_enabled value");
                 return 0;
             }
         }
-        if (json_get(body, "brightness", raw, sizeof(raw)) == 0) {
+        if (json_get(body, "volume_brightness", raw, sizeof(raw)) == 0) {
             if (parse_int_strict(raw, &v) != 0 || v < 0 || v > 100) {
-                send_error(fd, 400, "Bad Request", "invalid brightness");
+                send_error(fd, 400, "Bad Request", "invalid volume_brightness");
                 return 0;
             }
-            snprintf(cmds[ncmd++], 128, "SET feedback_brightness %d", v);
+            snprintf(cmds[ncmd++], 128, "SET volume_feedback_brightness %d", v);
         }
         if (json_get(body, "bar_hold_ms", raw, sizeof(raw)) == 0) {
             if (parse_int_strict(raw, &v) != 0 || v < 300 || v > 10000) {
@@ -288,13 +289,30 @@ static int handle_api_set(int fd, const char *which, const char *body) {
             }
             snprintf(cmds[ncmd++], 128, "SET feedback_bar_hold_ms %d", v);
         }
+        if (json_get(body, "status_enabled", raw, sizeof(raw)) == 0) {
+            if (!strcmp(raw, "true") || !strcmp(raw, "1"))
+                snprintf(cmds[ncmd++], 128, "SET status_feedback_enabled 1");
+            else if (!strcmp(raw, "false") || !strcmp(raw, "0"))
+                snprintf(cmds[ncmd++], 128, "SET status_feedback_enabled 0");
+            else {
+                send_error(fd, 400, "Bad Request", "invalid status_enabled value");
+                return 0;
+            }
+        }
+        if (json_get(body, "status_brightness", raw, sizeof(raw)) == 0) {
+            if (parse_int_strict(raw, &v) != 0 || v < 0 || v > 100) {
+                send_error(fd, 400, "Bad Request", "invalid status_brightness");
+                return 0;
+            }
+            snprintf(cmds[ncmd++], 128, "SET status_feedback_brightness %d", v);
+        }
     }
     if (ncmd == 0) {
         send_error(fd, 400, "Bad Request", "no valid settings in body");
         return 0;
     }
-    for (v = 0; v < ncmd; v++) {
-        if (ringvol_set(cmds[v], last, sizeof(last)) != 0) {
+    for (i = 0; i < ncmd; i++) {
+        if (ringvol_set(cmds[i], last, sizeof(last)) != 0) {
             if (strstr(last, "\"ok\":false"))
                 send_error(fd, 400, "Bad Request", "rejected by ringvol");
             else

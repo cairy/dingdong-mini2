@@ -3,6 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0d1117">
 <title>叮咚 mini2 设置</title>
 <style>
   :root {
@@ -18,42 +19,57 @@
     --ok: #5fd38d;
     --err: #ff7b72;
   }
-  * { box-sizing: border-box; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
   html, body { margin: 0; padding: 0; }
   body {
     min-height: 100vh;
-    background: radial-gradient(1100px 500px at 50% -10%, #1a2536 0%, var(--bg) 62%);
+    background: radial-gradient(900px 420px at 50% -10%, #1a2536 0%, var(--bg) 64%) fixed;
     color: var(--text);
-    font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
-    padding: 22px 14px 40px;
+    font: 14.5px/1.45 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    padding: calc(10px + env(safe-area-inset-top)) 12px calc(24px + env(safe-area-inset-bottom));
   }
-  main { max-width: 720px; margin: 0 auto; }
-  header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 18px; }
-  h1 { font-size: 22px; line-height: 1.25; margin: 0 0 3px; font-weight: 650; letter-spacing: .3px; }
-  .sub { color: var(--muted); font-size: 13px; }
-  .pills { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 13px; }
+  [hidden] { display: none !important; }
+  main { max-width: 560px; margin: 0 auto; }
+
+  .toast {
+    position: fixed; left: 50%; top: calc(env(safe-area-inset-top) + 10px);
+    transform: translateX(-50%); z-index: 30; pointer-events: none;
+    width: min(92vw, 480px); padding: 9px 13px; border-radius: 11px;
+    background: rgba(63,24,24,.96); border: 1px solid rgba(255,123,114,.45);
+    color: #ffd2cf; font-size: 12.5px; box-shadow: 0 8px 24px rgba(0,0,0,.35);
+    display: none;
+  }
+  .toast.show { display: block; }
+  .toast.ok { background: rgba(26,58,42,.96); border-color: rgba(95,211,141,.4); color: #c9f5dc; }
+
+  .topbar { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+  .brand { min-width: 0; }
+  h1 { font-size: 19px; line-height: 1.2; margin: 0 0 2px; font-weight: 650; letter-spacing: .2px; }
+  .sub { color: var(--muted); font-size: 11.5px; }
+  .pills { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 8px; }
   .pill {
-    display: inline-flex; align-items: center; gap: 6px;
-    padding: 5px 10px; border-radius: 999px;
+    display: inline-flex; align-items: center; gap: 5px;
+    padding: 3px 8px; border-radius: 999px;
     background: rgba(255,255,255,.055); border: 1px solid var(--line);
-    color: #c8d2e2; font-size: 12px; white-space: nowrap;
+    color: #c8d2e2; font-size: 11px; white-space: nowrap;
   }
-  .pill::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
-  .pill.on::before { background: var(--ok); box-shadow: 0 0 8px rgba(95,211,141,.6); }
+  .pill::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
+  .pill.on::before { background: var(--ok); box-shadow: 0 0 7px rgba(95,211,141,.6); }
   .pill.err::before { background: var(--err); }
-  .ring-wrap { flex: 0 0 112px; display: flex; justify-content: center; padding-top: 2px; }
-  .ring { position: relative; width: 104px; height: 104px; }
+
+  .ring-wrap { flex: 0 0 86px; display: flex; justify-content: center; }
+  .ring { position: relative; width: 84px; height: 84px; }
   .ring .dot {
-    position: absolute; left: 50%; top: 50%; width: 8px; height: 8px; margin: -4px;
+    position: absolute; left: 50%; top: 50%; width: 7px; height: 7px; margin: -3.5px;
     border-radius: 50%; background: #2b3443; opacity: .55;
-    transform: rotate(calc(var(--i) * 30deg)) translateY(-47px);
+    transform: rotate(calc(var(--i) * 30deg)) translateY(-37px);
     transition: background .25s, opacity .25s, box-shadow .25s;
   }
-  .ring.on.mode-nightlight .dot { background: #ff8c32; opacity: .75; box-shadow: 0 0 7px rgba(255,140,50,.65); }
-  .ring.on.mode-breathe .dot { background: #ff9638; animation: breathe 4s ease-in-out infinite; box-shadow: 0 0 7px rgba(255,150,55,.55); }
-  .ring.on.mode-rainbow .dot { background: hsl(calc(var(--i) * 30), 88%, 60%); animation: pulse 2.4s ease-in-out infinite; box-shadow: 0 0 7px rgba(255,255,255,.35); }
+  .ring.on.mode-nightlight .dot { background: #ff8c32; opacity: .75; box-shadow: 0 0 6px rgba(255,140,50,.65); }
+  .ring.on.mode-breathe .dot { background: #ff9638; animation: breathe 4s ease-in-out infinite; box-shadow: 0 0 6px rgba(255,150,55,.55); }
+  .ring.on.mode-rainbow .dot { background: hsl(calc(var(--i) * 30), 88%, 60%); animation: pulse 2.4s ease-in-out infinite; box-shadow: 0 0 6px rgba(255,255,255,.35); }
   .ring.on.mode-comet .dot { background: #3a2a1d; opacity: .75; }
-  .ring.on.mode-comet .dot:nth-child(3n+1) { background: #ffd08a; opacity: 1; box-shadow: 0 0 9px rgba(255,190,100,.8); }
+  .ring.on.mode-comet .dot:nth-child(3n+1) { background: #ffd08a; opacity: 1; box-shadow: 0 0 8px rgba(255,190,100,.8); }
   .ring.on.mode-candle .dot { background: #ff7a22; animation: flicker 1.2s linear infinite; }
   .ring.on.mode-candle .dot:nth-child(2n) { animation-duration: .9s; animation-delay: -.3s; }
   .ring.on.mode-candle .dot:nth-child(3n) { animation-duration: 1.45s; animation-delay: -.6s; }
@@ -64,90 +80,102 @@
   }
   @media (prefers-reduced-motion: reduce) { .ring .dot { animation: none !important; } }
 
+  .tabs {
+    position: sticky; top: 0; z-index: 10;
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px;
+    padding: 4px; margin: 0 -2px 10px;
+    background: rgba(13,17,23,.86); border: 1px solid var(--line);
+    border-radius: 14px; backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  }
+  .tab {
+    appearance: none; border: 0; background: transparent; color: var(--muted);
+    font: inherit; font-size: 13.5px; font-weight: 600;
+    min-height: 42px; padding: 8px 6px; border-radius: 10px; cursor: pointer;
+    transition: background .18s, color .18s;
+  }
+  .tab.active {
+    color: #23180b;
+    background: linear-gradient(180deg, #ffc471, var(--accent));
+    box-shadow: 0 3px 12px rgba(255,180,84,.22);
+  }
+  .tab:focus-visible { outline: 2px solid var(--accent2); outline-offset: 1px; }
+
   .card {
     background: linear-gradient(180deg, var(--card2), var(--card));
-    border: 1px solid var(--line); border-radius: 18px;
-    padding: 17px 16px 16px; margin-bottom: 14px;
-    box-shadow: 0 12px 32px rgba(0,0,0,.22);
+    border: 1px solid var(--line); border-radius: 16px;
+    padding: 14px 13px 13px; margin-bottom: 10px;
+    box-shadow: 0 10px 26px rgba(0,0,0,.2);
   }
-  .card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 13px; }
-  .card h2 { font-size: 16px; margin: 0 0 3px; font-weight: 620; }
-  .hint { color: var(--muted); font-size: 12.5px; line-height: 1.45; }
-  .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 0; }
-  .row + .row { border-top: 1px solid rgba(255,255,255,.045); }
-  .row-label { font-size: 14px; }
-  .row-sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
-  .value { color: #cbd5e5; font-variant-numeric: tabular-nums; font-size: 12.5px; min-width: 45px; text-align: right; }
+  .card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 10px; margin-bottom: 10px; }
+  .card h2 { font-size: 15.5px; margin: 0 0 2px; font-weight: 620; }
+  .hint { color: var(--muted); font-size: 12px; line-height: 1.4; }
 
-  .switch { position: relative; display: inline-flex; flex: 0 0 auto; cursor: pointer; }
+  .switch { position: relative; display: inline-flex; flex: 0 0 auto; cursor: pointer; margin-top: 1px; }
   .switch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
-  .track { width: 46px; height: 27px; border-radius: 999px; background: #2c3646; border: 1px solid rgba(255,255,255,.08); position: relative; transition: background .2s; }
-  .track::after { content: ""; position: absolute; top: 2px; left: 2px; width: 21px; height: 21px; border-radius: 50%; background: #d7dfec; transition: transform .2s, background .2s; box-shadow: 0 1px 3px rgba(0,0,0,.4); }
+  .track { width: 48px; height: 28px; border-radius: 999px; background: #2c3646; border: 1px solid rgba(255,255,255,.08); position: relative; transition: background .2s; }
+  .track::after { content: ""; position: absolute; top: 2px; left: 2px; width: 22px; height: 22px; border-radius: 50%; background: #d7dfec; transition: transform .2s, background .2s; box-shadow: 0 1px 3px rgba(0,0,0,.4); }
   .switch input:checked + .track { background: linear-gradient(90deg, #d27b2c, #ffb454); border-color: transparent; }
-  .switch input:checked + .track::after { transform: translateX(19px); background: #fff; }
+  .switch input:checked + .track::after { transform: translateX(20px); background: #fff; }
   .switch input:focus-visible + .track { outline: 2px solid var(--accent2); outline-offset: 2px; }
 
-  .modes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; margin-top: 5px; }
-  @media (min-width: 560px) { .modes { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  .modes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
+  @media (min-width: 460px) { .modes { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
   .mode {
     appearance: none; text-align: left; cursor: pointer; color: var(--text);
     background: rgba(255,255,255,.035); border: 1px solid var(--line);
-    border-radius: 12px; padding: 10px 11px; font: inherit;
-    transition: border-color .15s, background .15s, transform .15s;
+    border-radius: 11px; padding: 8px 9px; font: inherit; min-height: 56px;
+    transition: border-color .15s, background .15s, transform .12s;
   }
-  .mode:active { transform: scale(.985); }
-  .mode:hover { background: rgba(255,255,255,.06); }
-  .mode.active { border-color: rgba(255,180,84,.75); background: rgba(255,180,84,.1); }
-  .mode-name { display: flex; align-items: center; gap: 7px; font-size: 13.5px; font-weight: 600; margin-bottom: 3px; }
+  .mode:active { transform: scale(.98); }
+  .mode.active { border-color: rgba(255,180,84,.78); background: rgba(255,180,84,.11); }
+  .mode-name { display: flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 600; margin-bottom: 2px; }
   .swatch { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto; }
-  .mode-desc { color: var(--muted); font-size: 11.5px; line-height: 1.4; }
+  .mode-desc { color: var(--muted); font-size: 10.8px; line-height: 1.35; }
   .mode[data-mode="nightlight"] .swatch { background: #ff8c32; }
   .mode[data-mode="breathe"] .swatch { background: #ffb259; }
   .mode[data-mode="rainbow"] .swatch { background: linear-gradient(135deg, #ff5d5d, #ffe05d, #5dff95, #5db8ff, #c36bff); }
   .mode[data-mode="comet"] .swatch { background: #ffe0a8; }
   .mode[data-mode="candle"] .swatch { background: #ff6b1a; }
 
-  .sliders { margin-top: 8px; }
-  .slider-row { padding: 8px 0 3px; }
-  .slider-head { display: flex; justify-content: space-between; align-items: baseline; color: #cfd8e6; font-size: 13px; margin-bottom: 2px; }
+  .sliders { margin-top: 6px; }
+  .slider-row { padding: 5px 0 2px; }
+  .slider-head { display: flex; justify-content: space-between; align-items: baseline; color: #cfd8e6; font-size: 12.8px; margin-bottom: 1px; }
+  .value { color: #b8c4d6; font-variant-numeric: tabular-nums; font-size: 12px; }
   input[type=range] {
-    -webkit-appearance: none; appearance: none; width: 100%; height: 24px; background: transparent; margin: 0;
+    -webkit-appearance: none; appearance: none; width: 100%; height: 30px; background: transparent; margin: 0;
   }
   input[type=range]::-webkit-slider-runnable-track { height: 5px; border-radius: 999px; background: #2a3444; }
   input[type=range]::-moz-range-track { height: 5px; border-radius: 999px; background: #2a3444; }
   input[type=range]::-webkit-slider-thumb {
-    -webkit-appearance: none; appearance: none; width: 18px; height: 18px; border-radius: 50%;
-    background: var(--accent); border: 2px solid #1a212d; margin-top: -6.5px;
+    -webkit-appearance: none; appearance: none; width: 22px; height: 22px; border-radius: 50%;
+    background: var(--accent); border: 2px solid #1a212d; margin-top: -8.5px;
     box-shadow: 0 2px 8px rgba(0,0,0,.45);
   }
-  input[type=range]::-moz-range-thumb { width: 16px; height: 16px; border-radius: 50%; background: var(--accent); border: 2px solid #1a212d; }
-  #feedbackBrightness { --accent: var(--accent2); }
-  #barHold { --accent: var(--accent2); }
-  #feedbackBrightness::-webkit-slider-thumb { background: var(--accent2); }
-  #barHold::-webkit-slider-thumb { background: var(--accent2); }
-  #feedbackBrightness::-moz-range-thumb { background: var(--accent2); }
-  #barHold::-moz-range-thumb { background: var(--accent2); }
+  input[type=range]::-moz-range-thumb { width: 20px; height: 20px; border-radius: 50%; background: var(--accent); border: 2px solid #1a212d; }
+  #volumeBrightness, #barHold, #statusBrightness { --accent: var(--accent2); }
+  #volumeBrightness::-webkit-slider-thumb, #barHold::-webkit-slider-thumb, #statusBrightness::-webkit-slider-thumb { background: var(--accent2); }
+  #volumeBrightness::-moz-range-thumb, #barHold::-moz-range-thumb, #statusBrightness::-moz-range-thumb { background: var(--accent2); }
 
-  .note { margin: 12px 2px 0; color: var(--muted); font-size: 12px; line-height: 1.55; }
-  .msg {
-    position: sticky; top: 8px; z-index: 5; margin: 0 0 12px; padding: 9px 12px;
-    border-radius: 10px; background: rgba(255,123,114,.14); border: 1px solid rgba(255,123,114,.35);
-    color: #ffd2cf; font-size: 12.5px; display: none;
-  }
-  .msg.ok { background: rgba(95,211,141,.12); border-color: rgba(95,211,141,.32); color: #c9f5dc; }
-  .msg.show { display: block; }
-  footer { color: #6f7b8f; font-size: 11.5px; text-align: center; margin-top: 16px; line-height: 1.6; }
+  .note { margin: 9px 1px 0; color: var(--muted); font-size: 11.5px; line-height: 1.5; }
+
+  .stats { margin: 2px 0 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
+  .stat { background: rgba(255,255,255,.035); border: 1px solid var(--line); border-radius: 11px; padding: 9px 10px; min-width: 0; }
+  .stat dt { color: var(--muted); font-size: 11px; margin-bottom: 2px; }
+  .stat dd { margin: 0; font-size: 13px; color: #e2e9f4; overflow-wrap: anywhere; }
+  .stat.wide { grid-column: 1 / -1; }
+
+  footer { color: #6f7b8f; font-size: 11px; text-align: center; margin-top: 12px; line-height: 1.55; }
   button:focus-visible, input:focus-visible { outline: 2px solid var(--accent2); outline-offset: 2px; }
 </style>
 </head>
 <body>
+<div id="msg" class="toast" role="status" aria-live="polite"></div>
 <main>
-  <div id="msg" class="msg" role="status" aria-live="polite"></div>
-  <header>
-    <div>
-      <h1>叮咚 mini2 设置</h1>
-      <div class="sub">灯光与按键反馈 · 局域网控制</div>
-      <div class="pills">
+  <header class="topbar">
+    <div class="brand">
+      <h1>叮咚 mini2</h1>
+      <div class="sub">局域网设置 · 修改即时生效</div>
+      <div class="pills" aria-live="polite">
         <span id="pillPlayback" class="pill">连接中</span>
         <span id="pillVolume" class="pill">音量 --</span>
         <span id="pillLight" class="pill">灯光 --</span>
@@ -158,89 +186,181 @@
     </div>
   </header>
 
-  <section class="card" aria-labelledby="lightTitle">
-    <div class="card-head">
-      <div>
-        <h2 id="lightTitle">灯光</h2>
-        <div class="hint">O 键短按开关，长按切换灯效。灯光常亮，休眠/静音时也保持。</div>
-      </div>
-      <label class="switch" title="灯光开关">
-        <input id="lightEnabled" type="checkbox" aria-label="灯光开关">
-        <span class="track"></span>
-      </label>
-    </div>
-    <div id="modes" class="modes" role="group" aria-label="灯效模式"></div>
-    <div class="sliders">
-      <div class="slider-row">
-        <div class="slider-head"><span>亮度</span><span id="lightBrightnessVal" class="value">--%</span></div>
-        <input id="lightBrightness" type="range" min="1" max="100" step="1" aria-label="灯光亮度">
-      </div>
-      <div class="slider-row">
-        <div class="slider-head"><span>动效速度</span><span id="lightSpeedVal" class="value">--%</span></div>
-        <input id="lightSpeed" type="range" min="25" max="200" step="5" aria-label="灯光动效速度">
-      </div>
-    </div>
-    <div class="note">微光夜灯、呼吸、彩虹、流星、烛光均为整环灯效；休眠或静音指示是单颗极暗 LED，与灯光明显区分。</div>
-  </section>
+  <nav class="tabs" role="tablist" aria-label="设置分类">
+    <button id="tab-light" class="tab active" type="button" role="tab" aria-selected="true" aria-controls="panel-light" data-tab="light">灯光</button>
+    <button id="tab-feedback" class="tab" type="button" role="tab" aria-selected="false" aria-controls="panel-feedback" data-tab="feedback" tabindex="-1">反馈</button>
+    <button id="tab-status" class="tab" type="button" role="tab" aria-selected="false" aria-controls="panel-status" data-tab="status" tabindex="-1">状态</button>
+  </nav>
 
-  <section class="card" aria-labelledby="feedbackTitle">
-    <div class="card-head">
-      <div>
-        <h2 id="feedbackTitle">按键与状态反馈</h2>
-        <div class="hint">独立于灯光设置：音量条、静音/休眠单灯指示。关闭后音量键和月亮键功能照常，只是不亮灯。</div>
+  <section id="panel-light" class="panel" role="tabpanel" aria-labelledby="tab-light">
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2>灯光</h2>
+          <div class="hint">O 键短按开关，长按 1.5 秒切换灯效</div>
+        </div>
+        <label class="switch" title="灯光开关">
+          <input id="lightEnabled" type="checkbox" aria-label="灯光开关">
+          <span class="track"></span>
+        </label>
       </div>
-      <label class="switch" title="反馈开关">
-        <input id="feedbackEnabled" type="checkbox" aria-label="按键与状态反馈开关">
-        <span class="track"></span>
-      </label>
-    </div>
-    <div class="sliders">
-      <div class="slider-row">
-        <div class="slider-head"><span>反馈亮度</span><span id="feedbackBrightnessVal" class="value">--%</span></div>
-        <input id="feedbackBrightness" type="range" min="0" max="100" step="1" aria-label="反馈亮度">
+      <div id="modes" class="modes" role="group" aria-label="灯效模式"></div>
+      <div class="sliders">
+        <div class="slider-row">
+          <div class="slider-head"><span>亮度</span><span id="lightBrightnessVal" class="value">--%</span></div>
+          <input id="lightBrightness" type="range" min="1" max="100" step="1" aria-label="灯光亮度">
+        </div>
+        <div class="slider-row">
+          <div class="slider-head"><span>动效速度</span><span id="lightSpeedVal" class="value">--%</span></div>
+          <input id="lightSpeed" type="range" min="25" max="200" step="5" aria-label="灯光动效速度">
+        </div>
       </div>
-      <div class="slider-row">
-        <div class="slider-head"><span>音量条停留时间</span><span id="barHoldVal" class="value">--</span></div>
-        <input id="barHold" type="range" min="300" max="10000" step="100" aria-label="音量条停留时间">
-      </div>
+      <div class="note">所有灯效至少点亮整环；休眠/静音时灯光保持常亮，不受单颗状态指示影响。</div>
     </div>
   </section>
 
-  <footer>
-    修改即时生效并保存到设备。当前页面仅提供灯光与反馈设置，不包含 Wi-Fi/系统设置。
-  </footer>
+  <section id="panel-feedback" class="panel" role="tabpanel" aria-labelledby="tab-feedback" hidden>
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2>音量键反馈</h2>
+          <div class="hint">按音量键时显示的琥珀色 12 档音量条</div>
+        </div>
+        <label class="switch" title="音量键反馈开关">
+          <input id="volumeEnabled" type="checkbox" aria-label="音量键反馈开关">
+          <span class="track"></span>
+        </label>
+      </div>
+      <div class="sliders">
+        <div class="slider-row">
+          <div class="slider-head"><span>音量条亮度</span><span id="volumeBrightnessVal" class="value">--%</span></div>
+          <input id="volumeBrightness" type="range" min="0" max="100" step="1" aria-label="音量条亮度">
+        </div>
+        <div class="slider-row">
+          <div class="slider-head"><span>音量条停留时间</span><span id="barHoldVal" class="value">--</span></div>
+          <input id="barHold" type="range" min="300" max="10000" step="100" aria-label="音量条停留时间">
+        </div>
+      </div>
+      <div class="note">只影响音量条亮度与时长，与休眠/静音单灯亮度互不影响；关闭后音量键功能照常。</div>
+    </div>
+
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2>休眠 / 静音指示</h2>
+          <div class="hint">月亮键旁单颗微光 LED，用于静音/休眠及状态切换确认</div>
+        </div>
+        <label class="switch" title="休眠静音指示开关">
+          <input id="statusEnabled" type="checkbox" aria-label="休眠静音指示开关">
+          <span class="track"></span>
+        </label>
+      </div>
+      <div class="sliders">
+        <div class="slider-row">
+          <div class="slider-head"><span>单灯亮度</span><span id="statusBrightnessVal" class="value">--%</span></div>
+          <input id="statusBrightness" type="range" min="0" max="100" step="1" aria-label="休眠静音单灯亮度">
+        </div>
+      </div>
+      <div class="note">与音量条亮度分开设置。休眠时夜间（22:00–07:00）超过 10 分钟仍会自动熄灭；关闭后月亮键功能照常。</div>
+    </div>
+  </section>
+
+  <section id="panel-status" class="panel" role="tabpanel" aria-labelledby="tab-status" hidden>
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2>当前状态</h2>
+          <div class="hint">每 2 秒自动刷新，无需手动重载</div>
+        </div>
+      </div>
+      <dl class="stats">
+        <div class="stat"><dt>播放</dt><dd id="statPlayback">--</dd></div>
+        <div class="stat"><dt>音量</dt><dd id="statVolume">--</dd></div>
+        <div class="stat"><dt>灯光</dt><dd id="statLight">--</dd></div>
+        <div class="stat"><dt>当前灯效</dt><dd id="statMode">--</dd></div>
+        <div class="stat wide"><dt>音量键反馈</dt><dd id="statVolumeFeedback">--</dd></div>
+        <div class="stat wide"><dt>休眠 / 静音指示</dt><dd id="statStatusFeedback">--</dd></div>
+      </dl>
+      <div class="note">页面仅提供灯光、按键/状态反馈和运行状态，不包含 Wi-Fi 密码或系统设置。</div>
+    </div>
+  </section>
+
+  <footer>叮咚 mini2 · 局域网控制面板</footer>
 </main>
 <script>
 (function () {
   "use strict";
   var MODES = [
-    { id: "nightlight", name: "微光夜灯", desc: "整环暖色微光常亮，床头柔光" },
+    { id: "nightlight", name: "微光夜灯", desc: "整环暖色微光常亮" },
     { id: "breathe",    name: "呼吸灯",   desc: "整环缓慢明暗呼吸" },
-    { id: "rainbow",    name: "彩虹流转", desc: "全彩渐变绕环缓慢旋转" },
+    { id: "rainbow",    name: "彩虹流转", desc: "全彩渐变绕环旋转" },
     { id: "comet",      name: "流星",     desc: "暖色流星绕环，播放时加速" },
-    { id: "candle",     name: "烛光",     desc: "暖色随机闪烁，像烛火" }
+    { id: "candle",     name: "烛光",     desc: "暖橙随机闪烁像烛火" }
   ];
+  var MODE_NAMES = {};
+  MODES.forEach(function (m) { MODE_NAMES[m.id] = m.name; });
+  var TABS = ["light", "feedback", "status"];
   var $ = function (id) { return document.getElementById(id); };
   var msgTimer = null;
   var pending = false;
-  var lastStatus = null;
   var els = {
     msg: $("msg"), ring: $("ring"),
     pillPlayback: $("pillPlayback"), pillVolume: $("pillVolume"), pillLight: $("pillLight"),
     lightEnabled: $("lightEnabled"), modes: $("modes"),
     lightBrightness: $("lightBrightness"), lightBrightnessVal: $("lightBrightnessVal"),
     lightSpeed: $("lightSpeed"), lightSpeedVal: $("lightSpeedVal"),
-    feedbackEnabled: $("feedbackEnabled"),
-    feedbackBrightness: $("feedbackBrightness"), feedbackBrightnessVal: $("feedbackBrightnessVal"),
-    barHold: $("barHold"), barHoldVal: $("barHoldVal")
+    volumeEnabled: $("volumeEnabled"),
+    volumeBrightness: $("volumeBrightness"), volumeBrightnessVal: $("volumeBrightnessVal"),
+    barHold: $("barHold"), barHoldVal: $("barHoldVal"),
+    statusEnabled: $("statusEnabled"),
+    statusBrightness: $("statusBrightness"), statusBrightnessVal: $("statusBrightnessVal"),
+    statPlayback: $("statPlayback"), statVolume: $("statVolume"),
+    statLight: $("statLight"), statMode: $("statMode"),
+    statVolumeFeedback: $("statVolumeFeedback"), statStatusFeedback: $("statStatusFeedback")
   };
+  var tabButtons = Array.prototype.slice.call(document.querySelectorAll(".tab"));
 
   function showMsg(text, ok) {
     els.msg.textContent = text;
-    els.msg.className = "msg show" + (ok ? " ok" : "");
+    els.msg.className = "toast show" + (ok ? " ok" : "");
     if (msgTimer) clearTimeout(msgTimer);
-    msgTimer = setTimeout(function () { els.msg.className = "msg"; }, 2600);
+    msgTimer = setTimeout(function () { els.msg.className = "toast"; }, 2400);
   }
+
+  function fmtSeconds(ms) {
+    return (ms / 1000).toFixed(1).replace(/\.0$/, "") + " 秒";
+  }
+
+  function setTab(name, updateHash) {
+    if (TABS.indexOf(name) < 0) name = "light";
+    tabButtons.forEach(function (btn) {
+      var on = btn.dataset.tab === name;
+      btn.classList.toggle("active", on);
+      btn.setAttribute("aria-selected", on ? "true" : "false");
+      btn.tabIndex = on ? 0 : -1;
+      $("panel-" + btn.dataset.tab).hidden = !on;
+    });
+    if (updateHash) {
+      try { history.replaceState(null, "", "#" + name); } catch (e) { /* ignore */ }
+    }
+  }
+
+  tabButtons.forEach(function (btn, idx) {
+    btn.addEventListener("click", function () { setTab(btn.dataset.tab, true); });
+    btn.addEventListener("keydown", function (ev) {
+      var next = -1;
+      if (ev.key === "ArrowRight") next = (idx + 1) % tabButtons.length;
+      else if (ev.key === "ArrowLeft") next = (idx + tabButtons.length - 1) % tabButtons.length;
+      else if (ev.key === "Home") next = 0;
+      else if (ev.key === "End") next = tabButtons.length - 1;
+      if (next >= 0) {
+        ev.preventDefault();
+        var target = tabButtons[next];
+        setTab(target.dataset.tab, true);
+        target.focus();
+      }
+    });
+  });
 
   function buildRing() {
     for (var i = 0; i < 12; i++) {
@@ -268,29 +388,47 @@
   }
 
   function applyStatus(s, syncControls) {
-    lastStatus = s;
+    var light = s.light || { enabled: false, mode: "nightlight", brightness: 20, speed: 100 };
+    var fb = s.feedback || {};
+    var vol = fb.volume || { enabled: false, brightness: 0, bar_hold_ms: 2000 };
+    var st = fb.status || { enabled: false, brightness: 0 };
+
     var playingText = s.sleeping ? "休眠" : (s.muted ? "静音" : (s.playing ? "播放中" : "待机"));
     els.pillPlayback.textContent = playingText;
     els.pillPlayback.className = "pill" + (s.playing && !s.sleeping && !s.muted ? " on" : "");
     els.pillVolume.textContent = "音量 " + s.volume + "/12";
     els.pillVolume.className = "pill on";
-    els.pillLight.textContent = "灯光 " + (s.light.enabled ? "开" : "关");
-    els.pillLight.className = "pill" + (s.light.enabled ? " on" : "");
+    els.pillLight.textContent = "灯光 " + (light.enabled ? "开" : "关");
+    els.pillLight.className = "pill" + (light.enabled ? " on" : "");
+    els.ring.className = "ring" + (light.enabled ? " on mode-" + light.mode : "");
 
-    els.ring.className = "ring" + (s.light.enabled ? " on mode-" + s.light.mode : "");
+    els.statPlayback.textContent = playingText;
+    els.statVolume.textContent = s.volume + " / 12";
+    els.statLight.textContent = light.enabled ? "开" : "关";
+    els.statMode.textContent = MODE_NAMES[light.mode] || light.mode;
+    els.statVolumeFeedback.textContent = vol.enabled
+      ? ("开 · 亮度 " + vol.brightness + "% · 停留 " + fmtSeconds(vol.bar_hold_ms))
+      : "关";
+    els.statStatusFeedback.textContent = st.enabled
+      ? ("开 · 亮度 " + st.brightness + "%")
+      : "关";
+
     if (!syncControls) return;
-    els.lightEnabled.checked = !!s.light.enabled;
-    els.lightBrightness.value = s.light.brightness;
-    els.lightBrightnessVal.textContent = s.light.brightness + "%";
-    els.lightSpeed.value = s.light.speed;
-    els.lightSpeedVal.textContent = s.light.speed + "%";
-    els.feedbackEnabled.checked = !!s.feedback.enabled;
-    els.feedbackBrightness.value = s.feedback.brightness;
-    els.feedbackBrightnessVal.textContent = s.feedback.brightness + "%";
-    els.barHold.value = s.feedback.bar_hold_ms;
-    els.barHoldVal.textContent = (s.feedback.bar_hold_ms / 1000).toFixed(1).replace(/\.0$/, "") + " 秒";
+    els.lightEnabled.checked = !!light.enabled;
+    els.lightBrightness.value = light.brightness;
+    els.lightBrightnessVal.textContent = light.brightness + "%";
+    els.lightSpeed.value = light.speed;
+    els.lightSpeedVal.textContent = light.speed + "%";
+    els.volumeEnabled.checked = !!vol.enabled;
+    els.volumeBrightness.value = vol.brightness;
+    els.volumeBrightnessVal.textContent = vol.brightness + "%";
+    els.barHold.value = vol.bar_hold_ms;
+    els.barHoldVal.textContent = fmtSeconds(vol.bar_hold_ms);
+    els.statusEnabled.checked = !!st.enabled;
+    els.statusBrightness.value = st.brightness;
+    els.statusBrightnessVal.textContent = st.brightness + "%";
     Array.prototype.forEach.call(els.modes.children, function (b) {
-      b.classList.toggle("active", b.dataset.mode === s.light.mode);
+      b.classList.toggle("active", b.dataset.mode === light.mode);
     });
   }
 
@@ -343,30 +481,46 @@
   els.lightSpeed.addEventListener("change", function () {
     if (!pending) send("light", { speed: Number(els.lightSpeed.value) });
   });
-  els.feedbackEnabled.addEventListener("change", function () {
-    if (!pending) send("feedback", { enabled: els.feedbackEnabled.checked });
+
+  els.volumeEnabled.addEventListener("change", function () {
+    if (!pending) send("feedback", { volume_enabled: els.volumeEnabled.checked });
   });
-  els.feedbackBrightness.addEventListener("input", function () {
-    els.feedbackBrightnessVal.textContent = els.feedbackBrightness.value + "%";
+  els.volumeBrightness.addEventListener("input", function () {
+    els.volumeBrightnessVal.textContent = els.volumeBrightness.value + "%";
   });
-  els.feedbackBrightness.addEventListener("change", function () {
-    if (!pending) send("feedback", { brightness: Number(els.feedbackBrightness.value) });
+  els.volumeBrightness.addEventListener("change", function () {
+    if (!pending) send("feedback", { volume_brightness: Number(els.volumeBrightness.value) });
   });
   els.barHold.addEventListener("input", function () {
-    els.barHoldVal.textContent = (Number(els.barHold.value) / 1000).toFixed(1).replace(/\.0$/, "") + " 秒";
+    els.barHoldVal.textContent = fmtSeconds(Number(els.barHold.value));
   });
   els.barHold.addEventListener("change", function () {
     if (!pending) send("feedback", { bar_hold_ms: Number(els.barHold.value) });
   });
 
+  els.statusEnabled.addEventListener("change", function () {
+    if (!pending) send("feedback", { status_enabled: els.statusEnabled.checked });
+  });
+  els.statusBrightness.addEventListener("input", function () {
+    els.statusBrightnessVal.textContent = els.statusBrightness.value + "%";
+  });
+  els.statusBrightness.addEventListener("change", function () {
+    if (!pending) send("feedback", { status_brightness: Number(els.statusBrightness.value) });
+  });
+
   buildRing();
   buildModes();
+  if (location.hash === "#feedback" || location.hash === "#status") {
+    setTab(location.hash.slice(1), false);
+  } else {
+    setTab("light", false);
+  }
   refresh(true);
   setInterval(function () {
     if (pending || document.hidden) return;
     var active = document.activeElement;
-    var typing = active && active.tagName === "INPUT" && active.type === "range";
-    refresh(!typing);
+    var dragging = active && active.tagName === "INPUT" && active.type === "range";
+    refresh(!dragging);
   }, 2000);
 })();
 </script>

@@ -40,8 +40,11 @@
  *   When the light is on it keeps running while sleeping/muted; state
  *   feedback temporarily overlays it instead of replacing it for good.
  *
- * Feedback settings (volume bar, mute/sleep single-LED indicator) are
- * controlled separately in ringvol.conf and can be disabled independently.
+ * Feedback has two independent settings groups in ringvol.conf:
+ *   volume feedback  - amber 12-LED volume bar (enabled, brightness, hold)
+ *   status feedback  - mute/sleep single LED (enabled, brightness)
+ * Old combined feedback_enabled/feedback_brightness keys are still read as
+ * fallback when the split keys are absent.
  *
  * A local Unix socket (run/ringvol.sock) lets webctl read status and change
  * light/feedback settings while ringvol remains the only LED controller.
@@ -107,8 +110,12 @@ typedef struct {
     int sleep_led_g;
     int sleep_led_b;
     int sleep_led_index;       /* LED ring position 0..11; 8 = next to moon key */
-    int feedback_enabled;
-    int feedback_brightness;   /* 0..100 percent */
+    int volume_feedback_enabled;
+    int volume_feedback_brightness; /* 0..100 percent */
+    int status_feedback_enabled;
+    int status_feedback_brightness; /* 0..100 percent */
+    int legacy_feedback_enabled;    /* old combined keys, fallback only */
+    int legacy_feedback_brightness;
     int bar_hold_ms;
     int light_enabled;
     int light_brightness;      /* 1..100 percent */
@@ -200,8 +207,12 @@ static void config_defaults(void) {
     cfg.sleep_led_g = 3;
     cfg.sleep_led_b = 3;
     cfg.sleep_led_index = 8;
-    cfg.feedback_enabled = 1;
-    cfg.feedback_brightness = 100;
+    cfg.volume_feedback_enabled = -1;      /* -1 = not set yet */
+    cfg.volume_feedback_brightness = -1;
+    cfg.status_feedback_enabled = -1;
+    cfg.status_feedback_brightness = -1;
+    cfg.legacy_feedback_enabled = -1;
+    cfg.legacy_feedback_brightness = -1;
     cfg.bar_hold_ms = BAR_HOLD_MS;
     cfg.light_enabled = 0;
     cfg.light_brightness = 20;
@@ -289,10 +300,18 @@ static void parse_config_file(const char *path) {
             cfg.sleep_led_g = atoi(v);
         } else if (!strcmp(k, "sleep_led_b")) {
             cfg.sleep_led_b = atoi(v);
+        } else if (!strcmp(k, "volume_feedback_enabled")) {
+            cfg.volume_feedback_enabled = atoi(v) ? 1 : 0;
+        } else if (!strcmp(k, "volume_feedback_brightness")) {
+            cfg.volume_feedback_brightness = atoi(v);
+        } else if (!strcmp(k, "status_feedback_enabled")) {
+            cfg.status_feedback_enabled = atoi(v) ? 1 : 0;
+        } else if (!strcmp(k, "status_feedback_brightness")) {
+            cfg.status_feedback_brightness = atoi(v);
         } else if (!strcmp(k, "feedback_enabled")) {
-            cfg.feedback_enabled = atoi(v) ? 1 : 0;
+            cfg.legacy_feedback_enabled = atoi(v) ? 1 : 0;
         } else if (!strcmp(k, "feedback_brightness")) {
-            cfg.feedback_brightness = atoi(v);
+            cfg.legacy_feedback_brightness = atoi(v);
         } else if (!strcmp(k, "bar_hold_ms")) {
             cfg.bar_hold_ms = atoi(v);
         } else if (!strcmp(k, "light_enabled")) {
@@ -329,9 +348,24 @@ static void load_config(void) {
     if (cfg.sleep_led_b > 255) cfg.sleep_led_b = 255;
     if (cfg.sleep_led_index < 0) cfg.sleep_led_index = 0;
     if (cfg.sleep_led_index >= VOL_LEVELS) cfg.sleep_led_index = VOL_LEVELS - 1;
-    cfg.feedback_enabled = cfg.feedback_enabled ? 1 : 0;
-    if (cfg.feedback_brightness < 0) cfg.feedback_brightness = 0;
-    if (cfg.feedback_brightness > 100) cfg.feedback_brightness = 100;
+    if (cfg.volume_feedback_enabled < 0)
+        cfg.volume_feedback_enabled = cfg.legacy_feedback_enabled >= 0
+            ? (cfg.legacy_feedback_enabled ? 1 : 0) : 1;
+    if (cfg.status_feedback_enabled < 0)
+        cfg.status_feedback_enabled = cfg.legacy_feedback_enabled >= 0
+            ? (cfg.legacy_feedback_enabled ? 1 : 0) : 1;
+    if (cfg.volume_feedback_brightness < 0)
+        cfg.volume_feedback_brightness = cfg.legacy_feedback_brightness >= 0
+            ? cfg.legacy_feedback_brightness : 100;
+    if (cfg.status_feedback_brightness < 0)
+        cfg.status_feedback_brightness = cfg.legacy_feedback_brightness >= 0
+            ? cfg.legacy_feedback_brightness : 100;
+    cfg.volume_feedback_enabled = cfg.volume_feedback_enabled ? 1 : 0;
+    cfg.status_feedback_enabled = cfg.status_feedback_enabled ? 1 : 0;
+    if (cfg.volume_feedback_brightness < 0) cfg.volume_feedback_brightness = 0;
+    if (cfg.volume_feedback_brightness > 100) cfg.volume_feedback_brightness = 100;
+    if (cfg.status_feedback_brightness < 0) cfg.status_feedback_brightness = 0;
+    if (cfg.status_feedback_brightness > 100) cfg.status_feedback_brightness = 100;
     if (cfg.bar_hold_ms < 300) cfg.bar_hold_ms = 300;
     if (cfg.bar_hold_ms > 10000) cfg.bar_hold_ms = 10000;
     cfg.light_enabled = cfg.light_enabled ? 1 : 0;
@@ -498,7 +532,7 @@ static void pkt_set_rgb(unsigned char *pkt, int idx, int r, int g, int b, int pc
 static void render_indicator_packet(unsigned char *pkt) {
     pkt_init(pkt);
     pkt_set_rgb(pkt, cfg.sleep_led_index, cfg.sleep_led_r, cfg.sleep_led_g,
-                cfg.sleep_led_b, cfg.feedback_brightness);
+                cfg.sleep_led_b, cfg.status_feedback_brightness);
 }
 
 static void render_volume_bar_packet(unsigned char *pkt, int level) {
@@ -507,15 +541,15 @@ static void render_volume_bar_packet(unsigned char *pkt, int level) {
         level = 0;
     if (level > VOL_LEVELS)
         level = VOL_LEVELS;
-    pkt_init(pkt);
     if (level == 0) {
-        pkt_set_rgb(pkt, cfg.sleep_led_index, cfg.sleep_led_r, cfg.sleep_led_g,
-                    cfg.sleep_led_b, cfg.feedback_brightness);
+        /* Muted-level hint uses the single status LED settings. */
+        render_indicator_packet(pkt);
         return;
     }
+    pkt_init(pkt);
     /* One solid colour (amber) so unlit LEDs stay clearly dark. */
     for (i = 0; i < level; i++)
-        pkt_set_rgb(pkt, i, 255, 140, 0, cfg.feedback_brightness);
+        pkt_set_rgb(pkt, i, 255, 140, 0, cfg.volume_feedback_brightness);
 }
 
 static void render_black_packet(unsigned char *pkt) {
@@ -813,7 +847,7 @@ static int night_sleep_light_due(time_t t) {
 }
 
 static void flash_state_feedback(void) {
-    if (cfg.light_enabled && cfg.feedback_enabled)
+    if (cfg.light_enabled && cfg.status_feedback_enabled)
         state_flash_deadline = now_ms() + STATE_FLASH_MS;
 }
 
@@ -822,14 +856,14 @@ static void render_output(long now) {
     int state_on;
     int show_indicator;
 
-    if (cfg.feedback_enabled && bar_deadline > now) {
+    if (cfg.volume_feedback_enabled && bar_deadline > now) {
         render_volume_bar_packet(pkt, bar_level);
         led_present(pkt);
         return;
     }
 
     state_on = sleeping ? !night_sleep_light_due(time(NULL)) : muted;
-    show_indicator = cfg.feedback_enabled && state_on &&
+    show_indicator = cfg.status_feedback_enabled && state_on &&
                      (!cfg.light_enabled || state_flash_deadline > now);
     if (show_indicator) {
         render_indicator_packet(pkt);
@@ -1078,9 +1112,11 @@ static void init_state(void) {
     bar_level = level;
     bar_deadline = 0;
     state_flash_deadline = 0;
-    logmsg("started: level=%d playing=%d muted=%d sleeping=%d light=%s(%d) bright=%d feedback=%d",
+    logmsg("started: level=%d playing=%d muted=%d sleeping=%d light=%s(%d) bright=%d vol_fb=%d/%d status_fb=%d/%d bar=%d",
            level, playing, muted, sleeping, cfg.light_mode, cfg.light_enabled,
-           cfg.light_brightness, cfg.feedback_enabled);
+           cfg.light_brightness, cfg.volume_feedback_enabled,
+           cfg.volume_feedback_brightness, cfg.status_feedback_enabled,
+           cfg.status_feedback_brightness, cfg.bar_hold_ms);
     render_output(now_ms());
 }
 
@@ -1141,7 +1177,8 @@ static int status_json(char *buf, size_t sz) {
         "{\"ok\":true,\"volume\":%d,\"playing\":%s,\"muted\":%s,\"sleeping\":%s,"
         "\"light\":{\"enabled\":%s,\"mode\":\"%s\",\"brightness\":%d,\"speed\":%d,"
         "\"modes\":[\"nightlight\",\"breathe\",\"rainbow\",\"comet\",\"candle\"]},"
-        "\"feedback\":{\"enabled\":%s,\"brightness\":%d,\"bar_hold_ms\":%d}}",
+        "\"feedback\":{\"volume\":{\"enabled\":%s,\"brightness\":%d,"
+        "\"bar_hold_ms\":%d},\"status\":{\"enabled\":%s,\"brightness\":%d}}}",
         read_level(),
         playing ? "true" : "false",
         muted ? "true" : "false",
@@ -1150,9 +1187,11 @@ static int status_json(char *buf, size_t sz) {
         light_modes[idx],
         cfg.light_brightness,
         cfg.light_speed,
-        cfg.feedback_enabled ? "true" : "false",
-        cfg.feedback_brightness,
-        cfg.bar_hold_ms);
+        cfg.volume_feedback_enabled ? "true" : "false",
+        cfg.volume_feedback_brightness,
+        cfg.bar_hold_ms,
+        cfg.status_feedback_enabled ? "true" : "false",
+        cfg.status_feedback_brightness);
 }
 
 static int apply_setting(const char *key, const char *val) {
@@ -1188,22 +1227,36 @@ static int apply_setting(const char *key, const char *val) {
         persist_light_int("light_speed", v);
         return 0;
     }
-    if (!strcmp(key, "feedback_enabled")) {
+    if (!strcmp(key, "volume_feedback_enabled")) {
         if (parse_int_strict(val, &v) != 0 || (v != 0 && v != 1))
             return -1;
-        cfg.feedback_enabled = v;
-        if (!v) {
+        cfg.volume_feedback_enabled = v;
+        if (!v)
             bar_deadline = 0;
-            state_flash_deadline = 0;
-        }
-        persist_feedback_int("feedback_enabled", v);
+        persist_feedback_int("volume_feedback_enabled", v);
         return 0;
     }
-    if (!strcmp(key, "feedback_brightness")) {
+    if (!strcmp(key, "volume_feedback_brightness")) {
         if (parse_int_strict(val, &v) != 0 || v < 0 || v > 100)
             return -1;
-        cfg.feedback_brightness = v;
-        persist_feedback_int("feedback_brightness", v);
+        cfg.volume_feedback_brightness = v;
+        persist_feedback_int("volume_feedback_brightness", v);
+        return 0;
+    }
+    if (!strcmp(key, "status_feedback_enabled")) {
+        if (parse_int_strict(val, &v) != 0 || (v != 0 && v != 1))
+            return -1;
+        cfg.status_feedback_enabled = v;
+        if (!v)
+            state_flash_deadline = 0;
+        persist_feedback_int("status_feedback_enabled", v);
+        return 0;
+    }
+    if (!strcmp(key, "status_feedback_brightness")) {
+        if (parse_int_strict(val, &v) != 0 || v < 0 || v > 100)
+            return -1;
+        cfg.status_feedback_brightness = v;
+        persist_feedback_int("status_feedback_brightness", v);
         return 0;
     }
     if (!strcmp(key, "feedback_bar_hold_ms")) {
@@ -1497,10 +1550,11 @@ int main(int argc, char **argv) {
         if (reload_flag) {
             reload_flag = 0;
             load_config();
-            logmsg("config reloaded: light=%s(%d) bright=%d speed=%d feedback=%d bright=%d bar=%dms",
+            logmsg("config reloaded: light=%s(%d) bright=%d speed=%d vol_fb=%d/%d status_fb=%d/%d bar=%dms",
                    cfg.light_mode, cfg.light_enabled, cfg.light_brightness,
-                   cfg.light_speed, cfg.feedback_enabled,
-                   cfg.feedback_brightness, cfg.bar_hold_ms);
+                   cfg.light_speed, cfg.volume_feedback_enabled,
+                   cfg.volume_feedback_brightness, cfg.status_feedback_enabled,
+                   cfg.status_feedback_brightness, cfg.bar_hold_ms);
         }
         poll_playback_state();
         render_output(now_ms());
