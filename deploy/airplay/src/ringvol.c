@@ -767,7 +767,7 @@ static void render_light_packet(unsigned char *pkt, long now) {
             int pct = brightness * candle_levels[i] / 100;
             if (pct < 1)
                 pct = 1;
-            pkt_set_rgb(pkt, i, 255, 190, 60, pct);
+            pkt_set_rgb(pkt, i, 255, 238, 60, pct);
         }
     } else {
         /* music: three 4-LED band arcs (low/mid/high) reacting to the
