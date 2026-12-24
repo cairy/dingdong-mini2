@@ -4,3 +4,4 @@
 *.yaml text eol=lf
 *.conf text eol=lf
 *.cmd text eol=crlf
+*.html text eol=lf

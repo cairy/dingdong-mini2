@@ -33,9 +33,24 @@
  * only write frames and never touch leds_en (writing that sysfs node makes
  * the driver pulse the enable GPIO low for 100 ms, blanking the whole ring).
  *
+ * O key (independent ambient lighting):
+ *   short press = toggle light on/off (persisted in lighting.conf)
+ *   long press  = cycle light effect and turn light on
+ *   Light effects (full ring): nightlight, breathe, rainbow, comet, candle.
+ *   When the light is on it keeps running while sleeping/muted; state
+ *   feedback temporarily overlays it instead of replacing it for good.
+ *
+ * Feedback settings (volume bar, mute/sleep single-LED indicator) are
+ * controlled separately in ringvol.conf and can be disabled independently.
+ *
+ * A local Unix socket (run/ringvol.sock) lets webctl read status and change
+ * light/feedback settings while ringvol remains the only LED controller.
+ *
  * Usage:
  *   ringvol            run daemon
- *   ringvol test L     set level L (1..12), show bar for 2 s, turn off
+ *   ringvol test L     set level L (1..12), show bar, turn off
+ *   ringvol testidx N  show single sleep LED at index N
+ *   ringvol testmode MODE [MS] [BRIGHTNESS]   preview a light effect
  *   ringvol hook playing|stopped   playback state hook (run by shairport-sync)
  */
 #include <ctype.h>
@@ -49,8 +64,11 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/socket.h>
 #include <sys/stat.h>
+#include <sys/time.h>
 #include <sys/types.h>
+#include <sys/un.h>
 #include <sys/wait.h>
 #include <time.h>
 #include <unistd.h>
@@ -61,7 +79,9 @@
 #define MUTED_FILE RUN_DIR "/muted"
 #define SLEEPING_FILE RUN_DIR "/sleeping"
 #define PLAYBACK_STATE_FILE RUN_DIR "/playback.state"
+#define CONTROL_SOCKET RUN_DIR "/ringvol.sock"
 #define RINGVOL_CONFIG_FILE "/data/etc/ringvol.conf"
+#define LIGHTING_CONFIG_FILE "/data/etc/lighting.conf"
 #define AIRPLAY_HOOK "/data/etc/boot.d/90-airplay.sh"
 
 #define VOL_LEVELS 12
@@ -69,7 +89,11 @@
 #define BAR_HOLD_MS 2000
 #define DEDUP_MS 150
 #define TICK_MS 200
+#define FRAME_MS 50
 #define STATE_POLL_MS 150
+#define STATE_FLASH_MS 1500
+#define LIGHT_MODE_MAX 24
+#define LIGHT_DEFAULT_MODE "nightlight"
 
 typedef struct {
     int night_start_min; /* minutes after midnight */
@@ -83,28 +107,48 @@ typedef struct {
     int sleep_led_g;
     int sleep_led_b;
     int sleep_led_index;       /* LED ring position 0..11; 8 = next to moon key */
+    int feedback_enabled;
+    int feedback_brightness;   /* 0..100 percent */
+    int bar_hold_ms;
+    int light_enabled;
+    int light_brightness;      /* 1..100 percent */
+    int light_speed;           /* 25..200 percent */
+    char light_mode[LIGHT_MODE_MAX];
 } ringvol_config;
 
-static ringvol_config cfg = {
-    22 * 60, 7 * 60, 10, 5, 1500, 248, 249, 3, 3, 3, 8
+static const char *const light_modes[] = {
+    "nightlight", "breathe", "rainbow", "comet", "candle"
 };
+#define LIGHT_MODE_COUNT ((int)(sizeof(light_modes) / sizeof(light_modes[0])))
+
+static ringvol_config cfg;
 
 static volatile sig_atomic_t stop_flag = 0;
+static volatile sig_atomic_t reload_flag = 0;
 static int playing = 0;
 static int muted = 0;
 static int sleeping = 0;
 static time_t sleep_start_epoch = 0;
 static long bar_deadline = 0;
+static int bar_level = VOL_DEFAULT;
+static long state_flash_deadline = 0;
 static long sleep_grace_deadline = 0;
 static long moon_down_ms = 0;
 static int moon_down_tracking = 0;
 static int moon_long_fired = 0;
-static int steady_shown = -1; /* -1 unknown, 0 off, 1 single blue */
+static long o_down_ms = 0;
+static int o_down_tracking = 0;
+static int o_long_fired = 0;
 static long next_state_poll_ms = 0;
 
 static void on_signal(int sig) {
     (void)sig;
     stop_flag = 1;
+}
+
+static void on_reload_signal(int sig) {
+    (void)sig;
+    reload_flag = 1;
 }
 
 static long now_ms(void) {
@@ -143,12 +187,58 @@ static int parse_hhmm(const char *v, int *out_min) {
     return 0;
 }
 
-static void load_config(void) {
-    FILE *f = fopen(RINGVOL_CONFIG_FILE, "r");
+static void config_defaults(void) {
+    memset(&cfg, 0, sizeof(cfg));
+    cfg.night_start_min = 22 * 60;
+    cfg.night_end_min = 7 * 60;
+    cfg.night_off_minutes = 10;
+    cfg.mute_sleep_delay_seconds = 5;
+    cfg.long_press_ms = 1500;
+    cfg.moon_key = 249;
+    cfg.o_key = 237;
+    cfg.sleep_led_r = 3;
+    cfg.sleep_led_g = 3;
+    cfg.sleep_led_b = 3;
+    cfg.sleep_led_index = 8;
+    cfg.feedback_enabled = 1;
+    cfg.feedback_brightness = 100;
+    cfg.bar_hold_ms = BAR_HOLD_MS;
+    cfg.light_enabled = 0;
+    cfg.light_brightness = 20;
+    cfg.light_speed = 100;
+    snprintf(cfg.light_mode, sizeof(cfg.light_mode), "%s", LIGHT_DEFAULT_MODE);
+}
+
+static int light_mode_index(const char *name) {
+    int i;
+    for (i = 0; i < LIGHT_MODE_COUNT; i++) {
+        if (strcmp(name, light_modes[i]) == 0)
+            return i;
+    }
+    return -1;
+}
+
+static int parse_int_strict(const char *s, int *out) {
+    char *end = NULL;
+    long v;
+    if (!s || !*s)
+        return -1;
+    errno = 0;
+    v = strtol(s, &end, 10);
+    if (errno != 0 || !end || *end != '\0')
+        return -1;
+    if (v < -1000000 || v > 1000000)
+        return -1;
+    *out = (int)v;
+    return 0;
+}
+
+static void parse_config_file(const char *path) {
+    FILE *f = fopen(path, "r");
     char line[256];
 
     if (!f) {
-        logmsg("config %s not found, using defaults", RINGVOL_CONFIG_FILE);
+        logmsg("config %s not found, skipping", path);
         return;
     }
     while (fgets(line, sizeof(line), f)) {
@@ -199,9 +289,32 @@ static void load_config(void) {
             cfg.sleep_led_g = atoi(v);
         } else if (!strcmp(k, "sleep_led_b")) {
             cfg.sleep_led_b = atoi(v);
+        } else if (!strcmp(k, "feedback_enabled")) {
+            cfg.feedback_enabled = atoi(v) ? 1 : 0;
+        } else if (!strcmp(k, "feedback_brightness")) {
+            cfg.feedback_brightness = atoi(v);
+        } else if (!strcmp(k, "bar_hold_ms")) {
+            cfg.bar_hold_ms = atoi(v);
+        } else if (!strcmp(k, "light_enabled")) {
+            cfg.light_enabled = atoi(v) ? 1 : 0;
+        } else if (!strcmp(k, "light_brightness")) {
+            cfg.light_brightness = atoi(v);
+        } else if (!strcmp(k, "light_speed")) {
+            cfg.light_speed = atoi(v);
+        } else if (!strcmp(k, "mode") || !strcmp(k, "light_mode")) {
+            if (light_mode_index(v) >= 0)
+                snprintf(cfg.light_mode, sizeof(cfg.light_mode), "%s", v);
+            else
+                logmsg("bad light mode '%s', keeping %s", v, cfg.light_mode);
         }
     }
     fclose(f);
+}
+
+static void load_config(void) {
+    config_defaults();
+    parse_config_file(RINGVOL_CONFIG_FILE);
+    parse_config_file(LIGHTING_CONFIG_FILE);
     if (cfg.night_off_minutes < 0)
         cfg.night_off_minutes = 0;
     if (cfg.mute_sleep_delay_seconds < 0)
@@ -216,6 +329,91 @@ static void load_config(void) {
     if (cfg.sleep_led_b > 255) cfg.sleep_led_b = 255;
     if (cfg.sleep_led_index < 0) cfg.sleep_led_index = 0;
     if (cfg.sleep_led_index >= VOL_LEVELS) cfg.sleep_led_index = VOL_LEVELS - 1;
+    cfg.feedback_enabled = cfg.feedback_enabled ? 1 : 0;
+    if (cfg.feedback_brightness < 0) cfg.feedback_brightness = 0;
+    if (cfg.feedback_brightness > 100) cfg.feedback_brightness = 100;
+    if (cfg.bar_hold_ms < 300) cfg.bar_hold_ms = 300;
+    if (cfg.bar_hold_ms > 10000) cfg.bar_hold_ms = 10000;
+    cfg.light_enabled = cfg.light_enabled ? 1 : 0;
+    if (cfg.light_brightness < 1) cfg.light_brightness = 1;
+    if (cfg.light_brightness > 100) cfg.light_brightness = 100;
+    if (cfg.light_speed < 25) cfg.light_speed = 25;
+    if (cfg.light_speed > 200) cfg.light_speed = 200;
+    if (light_mode_index(cfg.light_mode) < 0)
+        snprintf(cfg.light_mode, sizeof(cfg.light_mode), "%s", LIGHT_DEFAULT_MODE);
+}
+
+/* Replace one key in a key=value config while preserving comments and other
+ * lines. Written atomically so a crash/restart never leaves a half file. */
+static int config_update_file(const char *path, const char *key, const char *value) {
+    FILE *in = fopen(path, "r");
+    FILE *out;
+    char tmp[512];
+    char line[512];
+    int replaced = 0;
+    int last_nl = 1;
+    struct stat st;
+    mode_t mode = 0644;
+
+    snprintf(tmp, sizeof(tmp), "%s.tmp.%d", path, (int)getpid());
+    out = fopen(tmp, "w");
+    if (!out) {
+        logmsg("config write failed for %s: %s", path, strerror(errno));
+        if (in)
+            fclose(in);
+        return -1;
+    }
+    if (in) {
+        if (fstat(fileno(in), &st) == 0)
+            mode = st.st_mode & 0777;
+        while (fgets(line, sizeof(line), in)) {
+            char *p = line;
+            size_t len = strlen(line);
+            char *eq;
+            last_nl = (len > 0 && line[len - 1] == '\n');
+            while (*p == ' ' || *p == '\t')
+                p++;
+            eq = (*p && *p != '#') ? strchr(p, '=') : NULL;
+            if (eq) {
+                char *end = eq;
+                while (end > p && (end[-1] == ' ' || end[-1] == '\t'))
+                    end--;
+                if ((size_t)(end - p) == strlen(key) &&
+                    strncmp(p, key, strlen(key)) == 0) {
+                    fprintf(out, "%s = %s\n", key, value);
+                    replaced = 1;
+                    continue;
+                }
+            }
+            fputs(line, out);
+        }
+        fclose(in);
+    }
+    if (!replaced) {
+        if (!last_nl)
+            fputc('\n', out);
+        fprintf(out, "%s = %s\n", key, value);
+    }
+    fflush(out);
+    fchmod(fileno(out), mode);
+    if (fclose(out) != 0 || rename(tmp, path) != 0) {
+        logmsg("config update failed for %s: %s", path, strerror(errno));
+        remove(tmp);
+        return -1;
+    }
+    return 0;
+}
+
+static void persist_light_int(const char *key, int value) {
+    char buf[32];
+    snprintf(buf, sizeof(buf), "%d", value);
+    config_update_file(LIGHTING_CONFIG_FILE, key, buf);
+}
+
+static void persist_feedback_int(const char *key, int value) {
+    char buf[32];
+    snprintf(buf, sizeof(buf), "%d", value);
+    config_update_file(RINGVOL_CONFIG_FILE, key, buf);
 }
 
 static void led_write(const unsigned char *buf, size_t len) {
@@ -227,6 +425,19 @@ static void led_write(const unsigned char *buf, size_t len) {
     } else {
         logmsg("led open failed: %s", strerror(errno));
     }
+}
+
+static unsigned char last_pkt[48];
+static int last_pkt_valid = 0;
+
+/* Frames hold until replaced (repeat=0). Skip identical frames so static
+ * modes do not hammer /dev/leds_control. */
+static void led_present(const unsigned char *pkt) {
+    if (last_pkt_valid && memcmp(last_pkt, pkt, sizeof(last_pkt)) == 0)
+        return;
+    led_write(pkt, sizeof(last_pkt));
+    memcpy(last_pkt, pkt, sizeof(last_pkt));
+    last_pkt_valid = 1;
 }
 
 static void led_off(void) {
@@ -246,61 +457,229 @@ static void led_off(void) {
     stop[2] = 0;
     stop[3] = 1; /* mode: stop animation */
     led_write(stop, sizeof(stop));
+    last_pkt_valid = 0;
 }
 
-static void led_show_single_at(int idx) {
-    unsigned char pkt[48];
-
-    if (idx < 0)
-        idx = 0;
-    if (idx >= VOL_LEVELS)
-        idx = VOL_LEVELS - 1;
-    memset(pkt, 0, sizeof(pkt));
-    pkt[0] = 35;
-    pkt[1] = 0;
-    pkt[2] = 1;
-    pkt[3] = 0;
-    /* Hardware order is BGR; config uses RGB. */
-    pkt[12 + idx * 3 + 0] = (unsigned char)cfg.sleep_led_b;
-    pkt[12 + idx * 3 + 1] = (unsigned char)cfg.sleep_led_g;
-    pkt[12 + idx * 3 + 2] = (unsigned char)cfg.sleep_led_r;
-    led_write(pkt, sizeof(pkt));
+static unsigned char scale_channel(int v, int pct) {
+    int val;
+    if (v < 0)
+        v = 0;
+    if (v > 255)
+        v = 255;
+    if (pct < 0)
+        pct = 0;
+    if (pct > 100)
+        pct = 100;
+    val = v * pct / 100;
+    if (val < 0)
+        val = 0;
+    if (val > 255)
+        val = 255;
+    return (unsigned char)val;
 }
 
-static void led_show_single_blue(void) {
-    led_show_single_at(cfg.sleep_led_index);
+static void pkt_init(unsigned char *pkt) {
+    memset(pkt, 0, 48);
+    pkt[0] = 35; /* delay in 10 ms units */
+    pkt[1] = 0;  /* repeat 0 = stay until replaced */
+    pkt[2] = 1;  /* frames */
+    pkt[3] = 0;  /* mode: play */
 }
 
-static void led_show_volume(int level) {
-    unsigned char pkt[48];
+/* Hardware order is BGR; callers pass RGB. */
+static void pkt_set_rgb(unsigned char *pkt, int idx, int r, int g, int b, int pct) {
+    if (idx < 0 || idx >= VOL_LEVELS)
+        return;
+    pkt[12 + idx * 3 + 0] = scale_channel(b, pct);
+    pkt[12 + idx * 3 + 1] = scale_channel(g, pct);
+    pkt[12 + idx * 3 + 2] = scale_channel(r, pct);
+}
+
+static void render_indicator_packet(unsigned char *pkt) {
+    pkt_init(pkt);
+    pkt_set_rgb(pkt, cfg.sleep_led_index, cfg.sleep_led_r, cfg.sleep_led_g,
+                cfg.sleep_led_b, cfg.feedback_brightness);
+}
+
+static void render_volume_bar_packet(unsigned char *pkt, int level) {
     int i;
-
     if (level < 0)
         level = 0;
     if (level > VOL_LEVELS)
         level = VOL_LEVELS;
-
-    memset(pkt, 0, sizeof(pkt));
-    pkt[0] = 35; /* delay */
-    pkt[1] = 0;  /* repeat 0 = stay until replaced */
-    pkt[2] = 1;  /* frames */
-    pkt[3] = 0;  /* mode: play */
+    pkt_init(pkt);
     if (level == 0) {
-        pkt[12 + 0] = (unsigned char)cfg.sleep_led_b;
-        pkt[12 + 1] = (unsigned char)cfg.sleep_led_g;
-        pkt[12 + 2] = (unsigned char)cfg.sleep_led_r;
-    } else {
-        /* One solid colour (amber) so unlit LEDs stay clearly dark. */
-        for (i = 0; i < level; i++) {
-            unsigned char *px = &pkt[12 + i * 3];
-            px[0] = 0;   /* B */
-            px[1] = 140; /* G */
-            px[2] = 255; /* R */
-        }
+        pkt_set_rgb(pkt, cfg.sleep_led_index, cfg.sleep_led_r, cfg.sleep_led_g,
+                    cfg.sleep_led_b, cfg.feedback_brightness);
+        return;
     }
-    led_write(pkt, sizeof(pkt));
+    /* One solid colour (amber) so unlit LEDs stay clearly dark. */
+    for (i = 0; i < level; i++)
+        pkt_set_rgb(pkt, i, 255, 140, 0, cfg.feedback_brightness);
+}
+
+static void render_black_packet(unsigned char *pkt) {
+    pkt_init(pkt);
+}
+
+/* Show the unfiltered debug sleep LED (used by testidx/test). */
+static void led_show_single_at(int idx) {
+    unsigned char pkt[48];
+    if (idx < 0)
+        idx = 0;
+    if (idx >= VOL_LEVELS)
+        idx = VOL_LEVELS - 1;
+    pkt_init(pkt);
+    pkt[12 + idx * 3 + 0] = (unsigned char)cfg.sleep_led_b;
+    pkt[12 + idx * 3 + 1] = (unsigned char)cfg.sleep_led_g;
+    pkt[12 + idx * 3 + 2] = (unsigned char)cfg.sleep_led_r;
+    led_present(pkt);
+}
+
+static void led_show_volume(int level) {
+    unsigned char pkt[48];
+    if (level < 0)
+        level = 0;
+    if (level > VOL_LEVELS)
+        level = VOL_LEVELS;
+    render_volume_bar_packet(pkt, level);
+    led_present(pkt);
     printf("level=%d bar=%d/12\n", level, level);
     fflush(stdout);
+}
+
+static void hsv_to_rgb(int h, int s, int v, int *r, int *g, int *b) {
+    int region, rem;
+    int p, q, t;
+    h %= 360;
+    if (h < 0)
+        h += 360;
+    if (s < 0) s = 0;
+    if (s > 100) s = 100;
+    if (v < 0) v = 0;
+    if (v > 100) v = 100;
+    region = h / 60;
+    rem = (h % 60) * 255 / 60;
+    p = v * (100 - s) * 255 / 10000;
+    q = v * (100 - (s * rem / 255)) * 255 / 10000;
+    t = v * (100 - (s * (255 - rem) / 255)) * 255 / 10000;
+    p = v * (100 - s) * 255 / 10000;
+    v = v * 255 / 100;
+    switch (region) {
+    case 0: *r = v; *g = t; *b = p; break;
+    case 1: *r = q; *g = v; *b = p; break;
+    case 2: *r = p; *g = v; *b = t; break;
+    case 3: *r = p; *g = q; *b = v; break;
+    case 4: *r = t; *g = p; *b = v; break;
+    default: *r = v; *g = p; *b = q; break;
+    }
+    (void)q;
+}
+
+static void render_light_packet(unsigned char *pkt, long now) {
+    int mode = light_mode_index(cfg.light_mode);
+    int brightness = cfg.light_brightness;
+    int i;
+
+    if (mode < 0)
+        mode = 0;
+    pkt_init(pkt);
+
+    if (mode == 0) {
+        /* nightlight: full ring, steady warm low glow */
+        for (i = 0; i < VOL_LEVELS; i++)
+            pkt_set_rgb(pkt, i, 255, 140, 45, brightness);
+    } else if (mode == 1) {
+        /* breathe: smooth whole-ring warm glow, 4 s at speed=100 */
+        long period = 400000L / cfg.light_speed;
+        long phase, tri;
+        int amp, pct;
+        if (period < 500)
+            period = 500;
+        phase = (now % period) * 1000 / period;
+        tri = phase < 500 ? phase * 2 : (1000 - phase) * 2;
+        amp = 20 + (int)((tri * tri * (3000 - 2 * tri)) / 12500000L);
+        pct = brightness * amp / 100;
+        if (brightness > 0 && pct < 1)
+            pct = 1;
+        for (i = 0; i < VOL_LEVELS; i++)
+            pkt_set_rgb(pkt, i, 255, 150, 55, pct);
+    } else if (mode == 2) {
+        /* rainbow: full HSV wheel rotating around the ring, 6 s at speed=100 */
+        long rot = (now * cfg.light_speed / 100) % 6000;
+        int base = (int)(rot * 360 / 6000);
+        for (i = 0; i < VOL_LEVELS; i++) {
+            int r, g, b;
+            hsv_to_rgb((base + i * 30) % 360, 100, 100, &r, &g, &b);
+            pkt_set_rgb(pkt, i, r, g, b, brightness);
+        }
+    } else if (mode == 3) {
+        /* comet: dim full-ring base + bright warm comet, faster while playing */
+        long period = (playing ? 1600 : 2400) * 100 / cfg.light_speed;
+        static const int tail[5] = { 100, 62, 38, 22, 12 };
+        int base_pct = brightness * 14 / 100;
+        long pos;
+        if (period < 400)
+            period = 400;
+        pos = (now % period) * 24 / period;
+        if (brightness > 0 && base_pct < 1)
+            base_pct = 1;
+        for (i = 0; i < VOL_LEVELS; i++) {
+            int d = i * 2 - (int)pos;
+            int ad;
+            if (d < 0)
+                d = -d;
+            ad = d > 12 ? 24 - d : d;
+            if (ad < 5) {
+                int pct = brightness * tail[ad] / 100;
+                if (pct < 1)
+                    pct = 1;
+                pkt_set_rgb(pkt, i, 255, 200, 120, pct);
+            } else {
+                pkt_set_rgb(pkt, i, 255, 150, 55, base_pct);
+            }
+        }
+    } else {
+        /* candle: warm independent per-LED shimmer */
+        static int candle_levels[VOL_LEVELS];
+        static int candle_init = 0;
+        static uint32_t candle_rng = 0x9e3779b9u;
+        static long candle_last = 0;
+        if (!candle_init) {
+            for (i = 0; i < VOL_LEVELS; i++)
+                candle_levels[i] = 55 + ((i * 37) % 40);
+            candle_init = 1;
+            candle_last = now;
+        }
+        if (now - candle_last >= 40) {
+            long steps = (now - candle_last) / 40;
+            if (steps > 10)
+                steps = 10;
+            while (steps-- > 0) {
+                for (i = 0; i < VOL_LEVELS; i++) {
+                    uint32_t r;
+                    int delta;
+                    candle_rng = candle_rng * 1664525u + 1013904223u;
+                    r = candle_rng;
+                    delta = (int)((r >> 16) % 25) - 12;
+                    if ((r & 0x3f) < 6)
+                        delta += (int)((r >> 8) % 31) - 15;
+                    candle_levels[i] += delta;
+                    if (candle_levels[i] < 35)
+                        candle_levels[i] = 35;
+                    if (candle_levels[i] > 100)
+                        candle_levels[i] = 100;
+                }
+            }
+            candle_last = now;
+        }
+        for (i = 0; i < VOL_LEVELS; i++) {
+            int pct = brightness * candle_levels[i] / 100;
+            if (pct < 1)
+                pct = 1;
+            pkt_set_rgb(pkt, i, 255, 105, 30, pct);
+        }
+    }
 }
 
 static int read_level(void) {
@@ -433,32 +812,46 @@ static int night_sleep_light_due(time_t t) {
     return in_night_window(t) || in_night_window(sleep_start_epoch);
 }
 
-static void show_steady(int force) {
-    int want;
+static void flash_state_feedback(void) {
+    if (cfg.light_enabled && cfg.feedback_enabled)
+        state_flash_deadline = now_ms() + STATE_FLASH_MS;
+}
 
-    if (sleeping)
-        want = night_sleep_light_due(time(NULL)) ? 0 : 1;
-    else if (muted)
-        want = 1;
-    else
-        want = 0;
+static void render_output(long now) {
+    unsigned char pkt[48];
+    int state_on;
+    int show_indicator;
 
-    if (!force && want == steady_shown)
+    if (cfg.feedback_enabled && bar_deadline > now) {
+        render_volume_bar_packet(pkt, bar_level);
+        led_present(pkt);
         return;
-    if (want == 1) {
-        led_show_single_blue();
-    } else {
-        led_off();
-        if (sleeping && steady_shown == 1)
-            logmsg("sleep light off (night window)");
     }
-    steady_shown = want;
+
+    state_on = sleeping ? !night_sleep_light_due(time(NULL)) : muted;
+    show_indicator = cfg.feedback_enabled && state_on &&
+                     (!cfg.light_enabled || state_flash_deadline > now);
+    if (show_indicator) {
+        render_indicator_packet(pkt);
+        led_present(pkt);
+        return;
+    }
+
+    if (cfg.light_enabled) {
+        render_light_packet(pkt, now);
+        led_present(pkt);
+        return;
+    }
+
+    render_black_packet(pkt);
+    led_present(pkt);
 }
 
 static void show_bar(int level) {
-    led_show_volume(level);
-    steady_shown = -1;
-    bar_deadline = now_ms() + BAR_HOLD_MS;
+    bar_level = level;
+    bar_deadline = now_ms() + cfg.bar_hold_ms;
+    printf("level=%d bar=%d/12\n", level, level);
+    fflush(stdout);
 }
 
 static void run_airplay_helper(const char *action) {
@@ -504,7 +897,7 @@ static void enter_sleep(void) {
     write_text_atomic(PLAYBACK_STATE_FILE, "stopped\n", 0);
     bar_deadline = 0;
     logmsg("enter sleep");
-    show_steady(1);
+    flash_state_feedback();
     run_airplay_helper("stop");
 }
 
@@ -513,6 +906,7 @@ static void wake_state_only(void) {
         return;
     sleeping = 0;
     sleep_start_epoch = 0;
+    state_flash_deadline = 0;
     unlink(SLEEPING_FILE);
     logmsg("wake from sleep");
 }
@@ -526,11 +920,12 @@ static void set_muted(int on) {
         sleep_grace_deadline = 0;
         bar_deadline = 0;
         logmsg("mute on");
-        show_steady(1);
+        flash_state_feedback();
     } else {
         set_muted_file(0);
         muted = 0;
         sleep_grace_deadline = 0;
+        state_flash_deadline = 0;
         logmsg("mute off");
         show_bar(read_level());
     }
@@ -596,6 +991,30 @@ static void do_moon_long(void) {
         run_airplay_helper("start");
 }
 
+static void do_o_short(void) {
+    cfg.light_enabled = !cfg.light_enabled;
+    state_flash_deadline = 0;
+    persist_light_int("light_enabled", cfg.light_enabled);
+    logmsg("O short: light %s (mode=%s)", cfg.light_enabled ? "on" : "off",
+           cfg.light_mode);
+}
+
+static void do_o_long(void) {
+    int idx = light_mode_index(cfg.light_mode);
+    int next, was_off = !cfg.light_enabled;
+
+    if (idx < 0)
+        idx = 0;
+    next = (idx + 1) % LIGHT_MODE_COUNT;
+    snprintf(cfg.light_mode, sizeof(cfg.light_mode), "%s", light_modes[next]);
+    cfg.light_enabled = 1;
+    state_flash_deadline = 0;
+    config_update_file(LIGHTING_CONFIG_FILE, "light_mode", cfg.light_mode);
+    if (was_off)
+        persist_light_int("light_enabled", 1);
+    logmsg("O long: light on, mode=%s", cfg.light_mode);
+}
+
 static void poll_playback_state(void) {
     int now_playing = read_playback_playing();
     long now = now_ms();
@@ -619,18 +1038,14 @@ static void poll_playback_state(void) {
         if (muted) {
             set_muted_file(0);
             muted = 0;
+            state_flash_deadline = 0;
             logmsg("new stream: unmute");
             show_bar(read_level());
-        } else if (bar_deadline == 0) {
-            show_steady(0);
         }
     } else {
         if (!sleeping && muted) {
             sleep_grace_deadline = now + (long)cfg.mute_sleep_delay_seconds * 1000;
             bar_deadline = 0;
-            show_steady(1);
-        } else if (!sleeping && bar_deadline == 0) {
-            show_steady(0);
         }
     }
 }
@@ -660,10 +1075,13 @@ static void init_state(void) {
         muted = 0;
         set_muted_file(0);
     }
-    logmsg("started: level=%d playing=%d muted=%d sleeping=%d",
-           level, playing, muted, sleeping);
-    if (bar_deadline == 0)
-        show_steady(1);
+    bar_level = level;
+    bar_deadline = 0;
+    state_flash_deadline = 0;
+    logmsg("started: level=%d playing=%d muted=%d sleeping=%d light=%s(%d) bright=%d feedback=%d",
+           level, playing, muted, sleeping, cfg.light_mode, cfg.light_enabled,
+           cfg.light_brightness, cfg.feedback_enabled);
+    render_output(now_ms());
 }
 
 static int open_input(const char *path) {
@@ -671,6 +1089,7 @@ static int open_input(const char *path) {
 }
 
 static void run_test(int level) {
+    load_config();
     if (level < 0)
         level = 0;
     if (level > VOL_LEVELS)
@@ -679,17 +1098,232 @@ static void run_test(int level) {
         fprintf(stderr, "failed to write level\n");
         return;
     }
-    if (level == 0)
-        led_show_single_blue();
-    else
+    if (level == 0) {
+        unsigned char pkt[48];
+        render_indicator_packet(pkt);
+        led_present(pkt);
+    } else {
         led_show_volume(level);
-    usleep(BAR_HOLD_MS * 1000);
+    }
+    usleep(cfg.bar_hold_ms * 1000);
     led_off();
 }
 
+static void run_testmode(const char *mode, int ms, int brightness) {
+    unsigned char pkt[48];
+    long end;
+
+    load_config();
+    if (light_mode_index(mode) < 0) {
+        fprintf(stderr, "unknown light mode '%s'\n", mode);
+        return;
+    }
+    snprintf(cfg.light_mode, sizeof(cfg.light_mode), "%s", mode);
+    if (brightness >= 1 && brightness <= 100)
+        cfg.light_brightness = brightness;
+    if (ms <= 0)
+        ms = 2000;
+    end = now_ms() + ms;
+    while (now_ms() < end) {
+        long now = now_ms();
+        render_light_packet(pkt, now);
+        led_present(pkt);
+        usleep(FRAME_MS * 1000);
+    }
+    led_off();
+}
+
+static int status_json(char *buf, size_t sz) {
+    int idx = light_mode_index(cfg.light_mode);
+    if (idx < 0)
+        idx = 0;
+    return snprintf(buf, sz,
+        "{\"ok\":true,\"volume\":%d,\"playing\":%s,\"muted\":%s,\"sleeping\":%s,"
+        "\"light\":{\"enabled\":%s,\"mode\":\"%s\",\"brightness\":%d,\"speed\":%d,"
+        "\"modes\":[\"nightlight\",\"breathe\",\"rainbow\",\"comet\",\"candle\"]},"
+        "\"feedback\":{\"enabled\":%s,\"brightness\":%d,\"bar_hold_ms\":%d}}",
+        read_level(),
+        playing ? "true" : "false",
+        muted ? "true" : "false",
+        sleeping ? "true" : "false",
+        cfg.light_enabled ? "true" : "false",
+        light_modes[idx],
+        cfg.light_brightness,
+        cfg.light_speed,
+        cfg.feedback_enabled ? "true" : "false",
+        cfg.feedback_brightness,
+        cfg.bar_hold_ms);
+}
+
+static int apply_setting(const char *key, const char *val) {
+    int v;
+
+    if (!strcmp(key, "light_enabled")) {
+        if (parse_int_strict(val, &v) != 0 || (v != 0 && v != 1))
+            return -1;
+        cfg.light_enabled = v;
+        state_flash_deadline = 0;
+        persist_light_int("light_enabled", v);
+        return 0;
+    }
+    if (!strcmp(key, "light_mode")) {
+        if (light_mode_index(val) < 0)
+            return -1;
+        snprintf(cfg.light_mode, sizeof(cfg.light_mode), "%s", val);
+        state_flash_deadline = 0;
+        config_update_file(LIGHTING_CONFIG_FILE, "light_mode", cfg.light_mode);
+        return 0;
+    }
+    if (!strcmp(key, "light_brightness")) {
+        if (parse_int_strict(val, &v) != 0 || v < 1 || v > 100)
+            return -1;
+        cfg.light_brightness = v;
+        persist_light_int("light_brightness", v);
+        return 0;
+    }
+    if (!strcmp(key, "light_speed")) {
+        if (parse_int_strict(val, &v) != 0 || v < 25 || v > 200)
+            return -1;
+        cfg.light_speed = v;
+        persist_light_int("light_speed", v);
+        return 0;
+    }
+    if (!strcmp(key, "feedback_enabled")) {
+        if (parse_int_strict(val, &v) != 0 || (v != 0 && v != 1))
+            return -1;
+        cfg.feedback_enabled = v;
+        if (!v) {
+            bar_deadline = 0;
+            state_flash_deadline = 0;
+        }
+        persist_feedback_int("feedback_enabled", v);
+        return 0;
+    }
+    if (!strcmp(key, "feedback_brightness")) {
+        if (parse_int_strict(val, &v) != 0 || v < 0 || v > 100)
+            return -1;
+        cfg.feedback_brightness = v;
+        persist_feedback_int("feedback_brightness", v);
+        return 0;
+    }
+    if (!strcmp(key, "feedback_bar_hold_ms")) {
+        if (parse_int_strict(val, &v) != 0 || v < 300 || v > 10000)
+            return -1;
+        cfg.bar_hold_ms = v;
+        persist_feedback_int("bar_hold_ms", v);
+        return 0;
+    }
+    return -1;
+}
+
+static void handle_command(char *line, char *resp, size_t rsz) {
+    char *p = trim(line);
+
+    if (!strcmp(p, "STATUS")) {
+        status_json(resp, rsz);
+        return;
+    }
+    if (!strncmp(p, "SET ", 4)) {
+        char key[48], val[64], extra[4];
+        int n = sscanf(p + 4, "%47s %63s %3s", key, val, extra);
+        if (n == 2 && apply_setting(key, val) == 0) {
+            logmsg("control: %s = %s", key, val);
+            status_json(resp, rsz);
+            return;
+        }
+    }
+    snprintf(resp, rsz, "{\"ok\":false,\"error\":\"invalid command or value\"}");
+}
+
+static void sock_write_all(int fd, const char *buf, size_t len) {
+    while (len > 0) {
+        ssize_t n = write(fd, buf, len);
+        if (n < 0) {
+            if (errno == EINTR)
+                continue;
+            break;
+        }
+        buf += n;
+        len -= (size_t)n;
+    }
+}
+
+static int control_server_init(void) {
+    struct sockaddr_un sa;
+    int fd = socket(AF_UNIX, SOCK_STREAM, 0);
+    int flags;
+
+    if (fd < 0) {
+        logmsg("control socket create failed: %s", strerror(errno));
+        return -1;
+    }
+    memset(&sa, 0, sizeof(sa));
+    sa.sun_family = AF_UNIX;
+    snprintf(sa.sun_path, sizeof(sa.sun_path), "%s", CONTROL_SOCKET);
+    unlink(CONTROL_SOCKET);
+    if (bind(fd, (struct sockaddr *)&sa, sizeof(sa)) < 0 ||
+        listen(fd, 8) < 0) {
+        logmsg("control socket bind/listen failed: %s", strerror(errno));
+        close(fd);
+        return -1;
+    }
+    chmod(CONTROL_SOCKET, 0600);
+    flags = fcntl(fd, F_GETFL, 0);
+    if (flags >= 0)
+        fcntl(fd, F_SETFL, flags | O_NONBLOCK);
+    return fd;
+}
+
+static void control_accept(int lfd) {
+    for (;;) {
+        int c = accept(lfd, NULL, NULL);
+        struct timeval tv;
+        char buf[768];
+        size_t total = 0;
+        ssize_t r;
+        char resp[1024];
+        size_t len;
+
+        if (c < 0) {
+            if (errno == EINTR)
+                continue;
+            if (errno != EAGAIN && errno != EWOULDBLOCK)
+                logmsg("control accept failed: %s", strerror(errno));
+            break;
+        }
+        tv.tv_sec = 0;
+        tv.tv_usec = 200000;
+        setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof(tv));
+        setsockopt(c, SOL_SOCKET, SO_SNDTIMEO, &tv, sizeof(tv));
+        while (total < sizeof(buf) - 1) {
+            r = read(c, buf + total, sizeof(buf) - 1 - total);
+            if (r <= 0)
+                break;
+            total += (size_t)r;
+            if (memchr(buf, '\n', total))
+                break;
+        }
+        buf[total] = '\0';
+        {
+            char *nl = strchr(buf, '\n');
+            if (nl)
+                *nl = '\0';
+        }
+        handle_command(buf, resp, sizeof(resp));
+        len = strlen(resp);
+        if (len + 1 < sizeof(resp)) {
+            resp[len++] = '\n';
+            sock_write_all(c, resp, len);
+        }
+        close(c);
+    }
+}
+
 int main(int argc, char **argv) {
-    int fds[2];
-    struct pollfd pfd[2];
+    int fds[2] = { -1, -1 };
+    struct pollfd pfd[3];
+    int control_fd = -1;
+    int npfd = 2;
     int last_code = -1;
     long last_time = 0;
     int i;
@@ -710,16 +1344,25 @@ int main(int argc, char **argv) {
     if (argc >= 3 && strcmp(argv[1], "testidx") == 0) {
         load_config();
         led_show_single_at(atoi(argv[2]));
-        usleep(BAR_HOLD_MS * 1000);
+        usleep(cfg.bar_hold_ms * 1000);
         led_off();
+        return 0;
+    }
+
+    if (argc >= 3 && strcmp(argv[1], "testmode") == 0) {
+        int ms = argc >= 4 ? atoi(argv[3]) : 2000;
+        int brightness = argc >= 5 ? atoi(argv[4]) : 0;
+        run_testmode(argv[2], ms, brightness);
         return 0;
     }
 
     signal(SIGTERM, on_signal);
     signal(SIGINT, on_signal);
-    signal(SIGHUP, SIG_IGN);
+    signal(SIGHUP, on_reload_signal);
+    signal(SIGPIPE, SIG_IGN);
 
     init_state();
+    control_fd = control_server_init();
 
     fds[0] = open_input("/dev/input/event0");
     fds[1] = open_input("/dev/input/event1");
@@ -728,10 +1371,16 @@ int main(int argc, char **argv) {
         pfd[i].events = POLLIN;
         pfd[i].revents = 0;
     }
+    if (control_fd >= 0) {
+        pfd[2].fd = control_fd;
+        pfd[2].events = POLLIN;
+        pfd[2].revents = 0;
+        npfd = 3;
+    }
 
     while (!stop_flag) {
         long now = now_ms();
-        long next = now + TICK_MS;
+        long next = now + (cfg.light_enabled ? FRAME_MS : TICK_MS);
         int timeout;
         int n;
 
@@ -744,11 +1393,16 @@ int main(int argc, char **argv) {
             if (due < next)
                 next = due;
         }
+        if (o_down_tracking && !o_long_fired) {
+            long due = o_down_ms + cfg.long_press_ms;
+            if (due < next)
+                next = due;
+        }
         timeout = (next > now) ? (int)(next - now) : 0;
         if (timeout > TICK_MS)
             timeout = TICK_MS;
 
-        n = poll(pfd, 2, timeout);
+        n = poll(pfd, (nfds_t)npfd, timeout);
         if (n < 0) {
             if (errno == EINTR)
                 continue;
@@ -766,7 +1420,7 @@ int main(int argc, char **argv) {
 
                     if (rd <= 0)
                         break;
-                    cnt = (int)(rd / sizeof(struct input_event));
+                    cnt = (int)(rd / (ssize_t)sizeof(struct input_event));
                     for (k = 0; k < cnt; k++) {
                         struct input_event *ev = &evs[k];
                         int code;
@@ -790,6 +1444,19 @@ int main(int argc, char **argv) {
                             }
                             continue;
                         }
+                        if (code == cfg.o_key) {
+                            if (ev->value == 1) {
+                                o_down_ms = t;
+                                o_down_tracking = 1;
+                                o_long_fired = 0;
+                            } else if (ev->value == 0) {
+                                if (o_down_tracking && !o_long_fired)
+                                    do_o_short();
+                                o_down_tracking = 0;
+                                o_long_fired = 0;
+                            }
+                            continue;
+                        }
                         if (ev->value != 1)
                             continue;
                         if (code == KEY_VOLUMEUP || code == KEY_MUTE ||
@@ -805,6 +1472,8 @@ int main(int argc, char **argv) {
                     }
                 }
             }
+            if (control_fd >= 0 && (pfd[2].revents & POLLIN))
+                control_accept(control_fd);
         }
 
         now = now_ms();
@@ -813,24 +1482,38 @@ int main(int argc, char **argv) {
             moon_long_fired = 1;
             do_moon_long();
         }
-        if (bar_deadline > 0 && now >= bar_deadline) {
-            bar_deadline = 0;
-            show_steady(1);
+        if (o_down_tracking && !o_long_fired &&
+            (now - o_down_ms) >= cfg.long_press_ms) {
+            o_long_fired = 1;
+            do_o_long();
         }
+        if (bar_deadline > 0 && now >= bar_deadline)
+            bar_deadline = 0;
         if (sleep_grace_deadline > 0 && now >= sleep_grace_deadline) {
             sleep_grace_deadline = 0;
             if (!playing && muted && !sleeping)
                 enter_sleep();
         }
+        if (reload_flag) {
+            reload_flag = 0;
+            load_config();
+            logmsg("config reloaded: light=%s(%d) bright=%d speed=%d feedback=%d bright=%d bar=%dms",
+                   cfg.light_mode, cfg.light_enabled, cfg.light_brightness,
+                   cfg.light_speed, cfg.feedback_enabled,
+                   cfg.feedback_brightness, cfg.bar_hold_ms);
+        }
         poll_playback_state();
-        if (bar_deadline == 0)
-            show_steady(0);
+        render_output(now_ms());
     }
 
     led_off();
     for (i = 0; i < 2; i++) {
         if (fds[i] >= 0)
             close(fds[i]);
+    }
+    if (control_fd >= 0) {
+        close(control_fd);
+        unlink(CONTROL_SOCKET);
     }
     return 0;
 }

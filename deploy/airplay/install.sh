@@ -10,6 +10,7 @@ HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 DEST=/data/opt/shairport
 CONF=/data/etc/shairport-sync.conf
 RVCONF=/data/etc/ringvol.conf
+LIGHTCONF=/data/etc/lighting.conf
 HOOK=/data/etc/boot.d/90-airplay.sh
 
 if [ "$(id -u)" != "0" ]; then
@@ -64,6 +65,16 @@ else
     echo "Kept existing $RVCONF (new sample saved as $RVCONF.new)"
 fi
 
+if [ ! -f "$LIGHTCONF" ]; then
+    cp "$DEST/etc/lighting.conf" "$LIGHTCONF"
+    chmod 644 "$LIGHTCONF"
+    echo "Installed config: $LIGHTCONF"
+else
+    cp "$DEST/etc/lighting.conf" "$LIGHTCONF.new"
+    echo "Kept existing $LIGHTCONF (new sample saved as $LIGHTCONF.new)"
+fi
+chmod 644 "$DEST/share/web/index.html" 2>/dev/null || true
+
 for f in "$DEST/boot.d/"*.sh; do
     base=$(basename "$f")
     cp "$f" "/data/etc/boot.d/$base"
@@ -77,3 +88,4 @@ echo "Logs:        tail -f $DEST/log/shairport-sync.log"
 if [ -x "$DEST/bin/nqptp" ]; then
     echo "NQPTP log:   tail -f $DEST/log/nqptp.log"
 fi
+echo "Web settings: http://<device-ip>/  (log: tail -f $DEST/log/webctl.log)"

@@ -21,6 +21,7 @@ rotate_logs() {
     rotate_log "$LOGDIR/shairport-sync.log"
     rotate_log "$LOGDIR/nqptp.log"
     rotate_log "$LOGDIR/ringvol.log"
+    rotate_log "$LOGDIR/webctl.log"
 }
 
 [ -x "$BASE/bin/shairport-sync" ] || exit 0
@@ -118,8 +119,8 @@ watchdog_running() {
 }
 
 start_services() {
-    # While sleeping, only keep ringvol alive so the moon key can wake the
-    # device; AirPlay and NQPTP stay stopped.
+    # While sleeping, only keep ringvol (moon key/wake) and webctl alive;
+    # AirPlay and NQPTP stay stopped.
     if [ ! -f "$RUNDIR/sleeping" ]; then
         if [ -x "$BASE/bin/nqptp" ]; then
             if ! is_running nqptp; then
@@ -137,6 +138,13 @@ start_services() {
         if ! is_running ringvol; then
             run_bundled "$BASE/bin/ringvol" </dev/null >>"$LOGDIR/ringvol.log" 2>&1 &
             echo $! > "$RUNDIR/ringvol.pid"
+        fi
+    fi
+    # Settings page stays reachable while sleeping too.
+    if [ -x "$BASE/bin/webctl" ]; then
+        if ! is_running webctl; then
+            run_bundled "$BASE/bin/webctl" </dev/null >>"$LOGDIR/webctl.log" 2>&1 &
+            echo $! > "$RUNDIR/webctl.pid"
         fi
     fi
 }

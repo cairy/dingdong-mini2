@@ -1,0 +1,374 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>叮咚 mini2 设置</title>
+<style>
+  :root {
+    color-scheme: dark;
+    --bg: #0d1117;
+    --card: #161c26;
+    --card2: #1d2533;
+    --line: rgba(255,255,255,.08);
+    --text: #e8edf5;
+    --muted: #8f9bb0;
+    --accent: #ffb454;
+    --accent2: #63b3ff;
+    --ok: #5fd38d;
+    --err: #ff7b72;
+  }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body {
+    min-height: 100vh;
+    background: radial-gradient(1100px 500px at 50% -10%, #1a2536 0%, var(--bg) 62%);
+    color: var(--text);
+    font: 15px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    padding: 22px 14px 40px;
+  }
+  main { max-width: 720px; margin: 0 auto; }
+  header { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 18px; }
+  h1 { font-size: 22px; line-height: 1.25; margin: 0 0 3px; font-weight: 650; letter-spacing: .3px; }
+  .sub { color: var(--muted); font-size: 13px; }
+  .pills { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 13px; }
+  .pill {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 5px 10px; border-radius: 999px;
+    background: rgba(255,255,255,.055); border: 1px solid var(--line);
+    color: #c8d2e2; font-size: 12px; white-space: nowrap;
+  }
+  .pill::before { content: ""; width: 7px; height: 7px; border-radius: 50%; background: var(--muted); }
+  .pill.on::before { background: var(--ok); box-shadow: 0 0 8px rgba(95,211,141,.6); }
+  .pill.err::before { background: var(--err); }
+  .ring-wrap { flex: 0 0 112px; display: flex; justify-content: center; padding-top: 2px; }
+  .ring { position: relative; width: 104px; height: 104px; }
+  .ring .dot {
+    position: absolute; left: 50%; top: 50%; width: 8px; height: 8px; margin: -4px;
+    border-radius: 50%; background: #2b3443; opacity: .55;
+    transform: rotate(calc(var(--i) * 30deg)) translateY(-47px);
+    transition: background .25s, opacity .25s, box-shadow .25s;
+  }
+  .ring.on.mode-nightlight .dot { background: #ff8c32; opacity: .75; box-shadow: 0 0 7px rgba(255,140,50,.65); }
+  .ring.on.mode-breathe .dot { background: #ff9638; animation: breathe 4s ease-in-out infinite; box-shadow: 0 0 7px rgba(255,150,55,.55); }
+  .ring.on.mode-rainbow .dot { background: hsl(calc(var(--i) * 30), 88%, 60%); animation: pulse 2.4s ease-in-out infinite; box-shadow: 0 0 7px rgba(255,255,255,.35); }
+  .ring.on.mode-comet .dot { background: #3a2a1d; opacity: .75; }
+  .ring.on.mode-comet .dot:nth-child(3n+1) { background: #ffd08a; opacity: 1; box-shadow: 0 0 9px rgba(255,190,100,.8); }
+  .ring.on.mode-candle .dot { background: #ff7a22; animation: flicker 1.2s linear infinite; }
+  .ring.on.mode-candle .dot:nth-child(2n) { animation-duration: .9s; animation-delay: -.3s; }
+  .ring.on.mode-candle .dot:nth-child(3n) { animation-duration: 1.45s; animation-delay: -.6s; }
+  @keyframes breathe { 0%,100% { opacity: .22; } 50% { opacity: 1; } }
+  @keyframes pulse { 0%,100% { opacity: .65; } 50% { opacity: 1; } }
+  @keyframes flicker {
+    0%,100% { opacity: .45; } 25% { opacity: 1; } 50% { opacity: .6; } 75% { opacity: .95; }
+  }
+  @media (prefers-reduced-motion: reduce) { .ring .dot { animation: none !important; } }
+
+  .card {
+    background: linear-gradient(180deg, var(--card2), var(--card));
+    border: 1px solid var(--line); border-radius: 18px;
+    padding: 17px 16px 16px; margin-bottom: 14px;
+    box-shadow: 0 12px 32px rgba(0,0,0,.22);
+  }
+  .card-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px; margin-bottom: 13px; }
+  .card h2 { font-size: 16px; margin: 0 0 3px; font-weight: 620; }
+  .hint { color: var(--muted); font-size: 12.5px; line-height: 1.45; }
+  .row { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 9px 0; }
+  .row + .row { border-top: 1px solid rgba(255,255,255,.045); }
+  .row-label { font-size: 14px; }
+  .row-sub { color: var(--muted); font-size: 12px; margin-top: 2px; }
+  .value { color: #cbd5e5; font-variant-numeric: tabular-nums; font-size: 12.5px; min-width: 45px; text-align: right; }
+
+  .switch { position: relative; display: inline-flex; flex: 0 0 auto; cursor: pointer; }
+  .switch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
+  .track { width: 46px; height: 27px; border-radius: 999px; background: #2c3646; border: 1px solid rgba(255,255,255,.08); position: relative; transition: background .2s; }
+  .track::after { content: ""; position: absolute; top: 2px; left: 2px; width: 21px; height: 21px; border-radius: 50%; background: #d7dfec; transition: transform .2s, background .2s; box-shadow: 0 1px 3px rgba(0,0,0,.4); }
+  .switch input:checked + .track { background: linear-gradient(90deg, #d27b2c, #ffb454); border-color: transparent; }
+  .switch input:checked + .track::after { transform: translateX(19px); background: #fff; }
+  .switch input:focus-visible + .track { outline: 2px solid var(--accent2); outline-offset: 2px; }
+
+  .modes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 9px; margin-top: 5px; }
+  @media (min-width: 560px) { .modes { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
+  .mode {
+    appearance: none; text-align: left; cursor: pointer; color: var(--text);
+    background: rgba(255,255,255,.035); border: 1px solid var(--line);
+    border-radius: 12px; padding: 10px 11px; font: inherit;
+    transition: border-color .15s, background .15s, transform .15s;
+  }
+  .mode:active { transform: scale(.985); }
+  .mode:hover { background: rgba(255,255,255,.06); }
+  .mode.active { border-color: rgba(255,180,84,.75); background: rgba(255,180,84,.1); }
+  .mode-name { display: flex; align-items: center; gap: 7px; font-size: 13.5px; font-weight: 600; margin-bottom: 3px; }
+  .swatch { width: 8px; height: 8px; border-radius: 50%; flex: 0 0 auto; }
+  .mode-desc { color: var(--muted); font-size: 11.5px; line-height: 1.4; }
+  .mode[data-mode="nightlight"] .swatch { background: #ff8c32; }
+  .mode[data-mode="breathe"] .swatch { background: #ffb259; }
+  .mode[data-mode="rainbow"] .swatch { background: linear-gradient(135deg, #ff5d5d, #ffe05d, #5dff95, #5db8ff, #c36bff); }
+  .mode[data-mode="comet"] .swatch { background: #ffe0a8; }
+  .mode[data-mode="candle"] .swatch { background: #ff6b1a; }
+
+  .sliders { margin-top: 8px; }
+  .slider-row { padding: 8px 0 3px; }
+  .slider-head { display: flex; justify-content: space-between; align-items: baseline; color: #cfd8e6; font-size: 13px; margin-bottom: 2px; }
+  input[type=range] {
+    -webkit-appearance: none; appearance: none; width: 100%; height: 24px; background: transparent; margin: 0;
+  }
+  input[type=range]::-webkit-slider-runnable-track { height: 5px; border-radius: 999px; background: #2a3444; }
+  input[type=range]::-moz-range-track { height: 5px; border-radius: 999px; background: #2a3444; }
+  input[type=range]::-webkit-slider-thumb {
+    -webkit-appearance: none; appearance: none; width: 18px; height: 18px; border-radius: 50%;
+    background: var(--accent); border: 2px solid #1a212d; margin-top: -6.5px;
+    box-shadow: 0 2px 8px rgba(0,0,0,.45);
+  }
+  input[type=range]::-moz-range-thumb { width: 16px; height: 16px; border-radius: 50%; background: var(--accent); border: 2px solid #1a212d; }
+  #feedbackBrightness { --accent: var(--accent2); }
+  #barHold { --accent: var(--accent2); }
+  #feedbackBrightness::-webkit-slider-thumb { background: var(--accent2); }
+  #barHold::-webkit-slider-thumb { background: var(--accent2); }
+  #feedbackBrightness::-moz-range-thumb { background: var(--accent2); }
+  #barHold::-moz-range-thumb { background: var(--accent2); }
+
+  .note { margin: 12px 2px 0; color: var(--muted); font-size: 12px; line-height: 1.55; }
+  .msg {
+    position: sticky; top: 8px; z-index: 5; margin: 0 0 12px; padding: 9px 12px;
+    border-radius: 10px; background: rgba(255,123,114,.14); border: 1px solid rgba(255,123,114,.35);
+    color: #ffd2cf; font-size: 12.5px; display: none;
+  }
+  .msg.ok { background: rgba(95,211,141,.12); border-color: rgba(95,211,141,.32); color: #c9f5dc; }
+  .msg.show { display: block; }
+  footer { color: #6f7b8f; font-size: 11.5px; text-align: center; margin-top: 16px; line-height: 1.6; }
+  button:focus-visible, input:focus-visible { outline: 2px solid var(--accent2); outline-offset: 2px; }
+</style>
+</head>
+<body>
+<main>
+  <div id="msg" class="msg" role="status" aria-live="polite"></div>
+  <header>
+    <div>
+      <h1>叮咚 mini2 设置</h1>
+      <div class="sub">灯光与按键反馈 · 局域网控制</div>
+      <div class="pills">
+        <span id="pillPlayback" class="pill">连接中</span>
+        <span id="pillVolume" class="pill">音量 --</span>
+        <span id="pillLight" class="pill">灯光 --</span>
+      </div>
+    </div>
+    <div class="ring-wrap" aria-hidden="true">
+      <div id="ring" class="ring"></div>
+    </div>
+  </header>
+
+  <section class="card" aria-labelledby="lightTitle">
+    <div class="card-head">
+      <div>
+        <h2 id="lightTitle">灯光</h2>
+        <div class="hint">O 键短按开关，长按切换灯效。灯光常亮，休眠/静音时也保持。</div>
+      </div>
+      <label class="switch" title="灯光开关">
+        <input id="lightEnabled" type="checkbox" aria-label="灯光开关">
+        <span class="track"></span>
+      </label>
+    </div>
+    <div id="modes" class="modes" role="group" aria-label="灯效模式"></div>
+    <div class="sliders">
+      <div class="slider-row">
+        <div class="slider-head"><span>亮度</span><span id="lightBrightnessVal" class="value">--%</span></div>
+        <input id="lightBrightness" type="range" min="1" max="100" step="1" aria-label="灯光亮度">
+      </div>
+      <div class="slider-row">
+        <div class="slider-head"><span>动效速度</span><span id="lightSpeedVal" class="value">--%</span></div>
+        <input id="lightSpeed" type="range" min="25" max="200" step="5" aria-label="灯光动效速度">
+      </div>
+    </div>
+    <div class="note">微光夜灯、呼吸、彩虹、流星、烛光均为整环灯效；休眠或静音指示是单颗极暗 LED，与灯光明显区分。</div>
+  </section>
+
+  <section class="card" aria-labelledby="feedbackTitle">
+    <div class="card-head">
+      <div>
+        <h2 id="feedbackTitle">按键与状态反馈</h2>
+        <div class="hint">独立于灯光设置：音量条、静音/休眠单灯指示。关闭后音量键和月亮键功能照常，只是不亮灯。</div>
+      </div>
+      <label class="switch" title="反馈开关">
+        <input id="feedbackEnabled" type="checkbox" aria-label="按键与状态反馈开关">
+        <span class="track"></span>
+      </label>
+    </div>
+    <div class="sliders">
+      <div class="slider-row">
+        <div class="slider-head"><span>反馈亮度</span><span id="feedbackBrightnessVal" class="value">--%</span></div>
+        <input id="feedbackBrightness" type="range" min="0" max="100" step="1" aria-label="反馈亮度">
+      </div>
+      <div class="slider-row">
+        <div class="slider-head"><span>音量条停留时间</span><span id="barHoldVal" class="value">--</span></div>
+        <input id="barHold" type="range" min="300" max="10000" step="100" aria-label="音量条停留时间">
+      </div>
+    </div>
+  </section>
+
+  <footer>
+    修改即时生效并保存到设备。当前页面仅提供灯光与反馈设置，不包含 Wi-Fi/系统设置。
+  </footer>
+</main>
+<script>
+(function () {
+  "use strict";
+  var MODES = [
+    { id: "nightlight", name: "微光夜灯", desc: "整环暖色微光常亮，床头柔光" },
+    { id: "breathe",    name: "呼吸灯",   desc: "整环缓慢明暗呼吸" },
+    { id: "rainbow",    name: "彩虹流转", desc: "全彩渐变绕环缓慢旋转" },
+    { id: "comet",      name: "流星",     desc: "暖色流星绕环，播放时加速" },
+    { id: "candle",     name: "烛光",     desc: "暖色随机闪烁，像烛火" }
+  ];
+  var $ = function (id) { return document.getElementById(id); };
+  var msgTimer = null;
+  var pending = false;
+  var lastStatus = null;
+  var els = {
+    msg: $("msg"), ring: $("ring"),
+    pillPlayback: $("pillPlayback"), pillVolume: $("pillVolume"), pillLight: $("pillLight"),
+    lightEnabled: $("lightEnabled"), modes: $("modes"),
+    lightBrightness: $("lightBrightness"), lightBrightnessVal: $("lightBrightnessVal"),
+    lightSpeed: $("lightSpeed"), lightSpeedVal: $("lightSpeedVal"),
+    feedbackEnabled: $("feedbackEnabled"),
+    feedbackBrightness: $("feedbackBrightness"), feedbackBrightnessVal: $("feedbackBrightnessVal"),
+    barHold: $("barHold"), barHoldVal: $("barHoldVal")
+  };
+
+  function showMsg(text, ok) {
+    els.msg.textContent = text;
+    els.msg.className = "msg show" + (ok ? " ok" : "");
+    if (msgTimer) clearTimeout(msgTimer);
+    msgTimer = setTimeout(function () { els.msg.className = "msg"; }, 2600);
+  }
+
+  function buildRing() {
+    for (var i = 0; i < 12; i++) {
+      var d = document.createElement("i");
+      d.className = "dot";
+      d.style.setProperty("--i", String(i));
+      els.ring.appendChild(d);
+    }
+  }
+
+  function buildModes() {
+    MODES.forEach(function (m) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "mode";
+      b.dataset.mode = m.id;
+      b.innerHTML = '<span class="mode-name"><span class="swatch"></span>' + m.name +
+        '</span><span class="mode-desc">' + m.desc + '</span>';
+      b.addEventListener("click", function () {
+        if (pending) return;
+        send("light", { mode: m.id, enabled: true });
+      });
+      els.modes.appendChild(b);
+    });
+  }
+
+  function applyStatus(s, syncControls) {
+    lastStatus = s;
+    var playingText = s.sleeping ? "休眠" : (s.muted ? "静音" : (s.playing ? "播放中" : "待机"));
+    els.pillPlayback.textContent = playingText;
+    els.pillPlayback.className = "pill" + (s.playing && !s.sleeping && !s.muted ? " on" : "");
+    els.pillVolume.textContent = "音量 " + s.volume + "/12";
+    els.pillVolume.className = "pill on";
+    els.pillLight.textContent = "灯光 " + (s.light.enabled ? "开" : "关");
+    els.pillLight.className = "pill" + (s.light.enabled ? " on" : "");
+
+    els.ring.className = "ring" + (s.light.enabled ? " on mode-" + s.light.mode : "");
+    if (!syncControls) return;
+    els.lightEnabled.checked = !!s.light.enabled;
+    els.lightBrightness.value = s.light.brightness;
+    els.lightBrightnessVal.textContent = s.light.brightness + "%";
+    els.lightSpeed.value = s.light.speed;
+    els.lightSpeedVal.textContent = s.light.speed + "%";
+    els.feedbackEnabled.checked = !!s.feedback.enabled;
+    els.feedbackBrightness.value = s.feedback.brightness;
+    els.feedbackBrightnessVal.textContent = s.feedback.brightness + "%";
+    els.barHold.value = s.feedback.bar_hold_ms;
+    els.barHoldVal.textContent = (s.feedback.bar_hold_ms / 1000).toFixed(1).replace(/\.0$/, "") + " 秒";
+    Array.prototype.forEach.call(els.modes.children, function (b) {
+      b.classList.toggle("active", b.dataset.mode === s.light.mode);
+    });
+  }
+
+  function refresh(syncControls) {
+    return fetch("/api/status", { cache: "no-store" })
+      .then(function (r) { if (!r.ok) throw new Error("status " + r.status); return r.json(); })
+      .then(function (s) { applyStatus(s, syncControls); })
+      .catch(function () {
+        els.pillPlayback.textContent = "设备未连接";
+        els.pillPlayback.className = "pill err";
+        els.pillVolume.textContent = "音量 --";
+        els.pillLight.textContent = "灯光 --";
+        els.ring.className = "ring";
+      });
+  }
+
+  function send(which, body) {
+    pending = true;
+    return fetch("/api/" + which, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(body),
+      cache: "no-store"
+    }).then(function (r) {
+      return r.json().catch(function () { return {}; }).then(function (data) {
+        if (!r.ok || data.ok === false) throw new Error(data.error || ("HTTP " + r.status));
+        return data;
+      });
+    }).then(function (s) {
+      applyStatus(s, true);
+      showMsg("已应用", true);
+    }).catch(function (err) {
+      showMsg("设置失败：" + (err && err.message ? err.message : "请重试"), false);
+      refresh(true);
+    }).then(function () { pending = false; });
+  }
+
+  els.lightEnabled.addEventListener("change", function () {
+    if (!pending) send("light", { enabled: els.lightEnabled.checked });
+  });
+  els.lightBrightness.addEventListener("input", function () {
+    els.lightBrightnessVal.textContent = els.lightBrightness.value + "%";
+  });
+  els.lightBrightness.addEventListener("change", function () {
+    if (!pending) send("light", { brightness: Number(els.lightBrightness.value) });
+  });
+  els.lightSpeed.addEventListener("input", function () {
+    els.lightSpeedVal.textContent = els.lightSpeed.value + "%";
+  });
+  els.lightSpeed.addEventListener("change", function () {
+    if (!pending) send("light", { speed: Number(els.lightSpeed.value) });
+  });
+  els.feedbackEnabled.addEventListener("change", function () {
+    if (!pending) send("feedback", { enabled: els.feedbackEnabled.checked });
+  });
+  els.feedbackBrightness.addEventListener("input", function () {
+    els.feedbackBrightnessVal.textContent = els.feedbackBrightness.value + "%";
+  });
+  els.feedbackBrightness.addEventListener("change", function () {
+    if (!pending) send("feedback", { brightness: Number(els.feedbackBrightness.value) });
+  });
+  els.barHold.addEventListener("input", function () {
+    els.barHoldVal.textContent = (Number(els.barHold.value) / 1000).toFixed(1).replace(/\.0$/, "") + " 秒";
+  });
+  els.barHold.addEventListener("change", function () {
+    if (!pending) send("feedback", { bar_hold_ms: Number(els.barHold.value) });
+  });
+
+  buildRing();
+  buildModes();
+  refresh(true);
+  setInterval(function () {
+    if (pending || document.hidden) return;
+    var active = document.activeElement;
+    var typing = active && active.tagName === "INPUT" && active.type === "range";
+    refresh(!typing);
+  }, 2000);
+})();
+</script>
+</body>
+</html>

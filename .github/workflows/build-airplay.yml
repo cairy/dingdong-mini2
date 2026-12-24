@@ -99,3 +99,31 @@ jobs:
             build/sdk-install.log
           if-no-files-found: ignore
           retention-days: 7
+
+  publish:
+    name: Publish edge release
+    needs: build
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+    steps:
+      - name: Download built bundles
+        uses: actions/download-artifact@v4
+        with:
+          pattern: dingdong-mini2-airplay-*
+          path: artifacts
+          merge-multiple: true
+
+      - name: Publish edge prerelease
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          ls -lh artifacts
+          gh release delete edge --yes --cleanup-tag 2>/dev/null || true
+          gh release create edge artifacts/*.tar.gz artifacts/*.sha256 \
+            --target "$GITHUB_SHA" \
+            --title "Edge build ${GITHUB_SHA::7}" \
+            --notes "Automated AirPlay bundle from ${GITHUB_SHA}" \
+            --prerelease
