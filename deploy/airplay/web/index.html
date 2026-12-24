@@ -184,6 +184,24 @@
 
   footer { color: #6f7b8f; font-size: 11px; text-align: center; margin-top: 12px; line-height: 1.55; }
   button:focus-visible, input:focus-visible { outline: 2px solid var(--accent2); outline-offset: 2px; }
+
+  /* Desktop / tablet: tabs move into normal flow above content (no fixed
+   * bottom dock), wider page and feedback cards side by side. */
+  @media (min-width: 700px) {
+    body { padding: calc(18px + env(safe-area-inset-top)) 20px 28px; }
+    main { max-width: 640px; }
+    .bottom-nav {
+      position: static; left: auto; bottom: auto; transform: none;
+      width: 100%; max-width: none; margin: 0 0 12px; padding: 5px; gap: 6px;
+      border: 1px solid var(--line); border-radius: 14px;
+      background: rgba(255,255,255,.035);
+      box-shadow: none; backdrop-filter: none; -webkit-backdrop-filter: none;
+    }
+    .nav-btn { flex-direction: row; gap: 7px; min-height: 44px; padding: 6px 10px; font-size: 13px; }
+    .nav-btn svg { width: 18px; height: 18px; }
+    #panel-feedback { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; align-items: start; }
+    #panel-feedback .card { margin-bottom: 0; }
+  }
 </style>
 </head>
 <body>
