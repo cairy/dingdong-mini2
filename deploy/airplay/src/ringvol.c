@@ -662,37 +662,47 @@ static void render_light_packet(unsigned char *pkt, long now) {
         for (i = 0; i < VOL_LEVELS; i++)
             pkt_set_rgb(pkt, i, 255, 140, 45, brightness);
     } else if (mode == 1) {
-        /* breathe: smooth whole-ring warm glow, 4 s at speed=100 */
-        long period = 400000L / cfg.light_speed;
+        /* breathe: whole-ring warm glow, 3 s cycle at speed=100 with a
+         * deep dip (~4%) to peak (100%) so the pulse is obvious */
+        long period = 300000L / cfg.light_speed;
         long phase, tri;
         int amp, pct;
-        if (period < 500)
-            period = 500;
+        if (period < 400)
+            period = 400;
         phase = (now % period) * 1000 / period;
         tri = phase < 500 ? phase * 2 : (1000 - phase) * 2;
-        amp = 20 + (int)((tri * tri * (3000 - 2 * tri)) / 12500000L);
+        amp = 4 + (int)((tri * tri * (3000 - 2 * tri)) / 5000000L);
+        if (amp > 100)
+            amp = 100;
         pct = brightness * amp / 100;
         if (brightness > 0 && pct < 1)
             pct = 1;
         for (i = 0; i < VOL_LEVELS; i++)
             pkt_set_rgb(pkt, i, 255, 150, 55, pct);
     } else if (mode == 2) {
-        /* rainbow: full HSV wheel rotating around the ring, 6 s at speed=100 */
-        long rot = (now * cfg.light_speed / 100) % 6000;
-        int base = (int)(rot * 360 / 6000);
+        /* rainbow: rotating HSV wheel with a traveling brightness wave,
+         * 4 s per revolution at speed=100 (30%..100% per LED) */
+        long t = now * (long)cfg.light_speed / 100;
+        int base = (int)((t % 4000) * 360 / 4000);
         for (i = 0; i < VOL_LEVELS; i++) {
             int r, g, b;
+            long ph = (t + i * 300L) % 1000;
+            int wave = (int)(ph < 500 ? ph * 2 : (1000 - ph) * 2);
+            int pct = brightness * (30 + wave * 70 / 1000) / 100;
+            if (pct < 1)
+                pct = 1;
             hsv_to_rgb((base + i * 30) % 360, 100, 100, &r, &g, &b);
-            pkt_set_rgb(pkt, i, r, g, b, brightness);
+            pkt_set_rgb(pkt, i, r, g, b, pct);
         }
     } else if (mode == 3) {
-        /* comet: dim full-ring base + bright warm comet, faster while playing */
-        long period = (playing ? 1600 : 2400) * 100 / cfg.light_speed;
-        static const int tail[5] = { 100, 62, 38, 22, 12 };
-        int base_pct = brightness * 14 / 100;
+        /* comet: dark full-ring base + bright warm comet, faster while
+         * playing; faster sweep and lower base for stronger contrast */
+        long period = (playing ? 1100 : 1600) * 100 / cfg.light_speed;
+        static const int tail[5] = { 100, 72, 46, 26, 12 };
+        int base_pct = brightness * 7 / 100;
         long pos;
-        if (period < 400)
-            period = 400;
+        if (period < 350)
+            period = 350;
         pos = (now % period) * 24 / period;
         if (brightness > 0 && base_pct < 1)
             base_pct = 1;
@@ -712,33 +722,41 @@ static void render_light_packet(unsigned char *pkt, long now) {
             }
         }
     } else if (mode == 4) {
-        /* candle: warm independent per-LED shimmer */
+        /* candle: warm golden-yellow independent per-LED flicker, deep
+         * swings (10..100%) and occasional flares; speed scales step rate */
         static int candle_levels[VOL_LEVELS];
         static int candle_init = 0;
         static uint32_t candle_rng = 0x9e3779b9u;
         static long candle_last = 0;
+        long step_ms = 4000L / cfg.light_speed;
+        if (step_ms < 18)
+            step_ms = 18;
+        if (step_ms > 160)
+            step_ms = 160;
         if (!candle_init) {
             for (i = 0; i < VOL_LEVELS; i++)
-                candle_levels[i] = 55 + ((i * 37) % 40);
+                candle_levels[i] = 35 + ((i * 37) % 55);
             candle_init = 1;
             candle_last = now;
         }
-        if (now - candle_last >= 40) {
-            long steps = (now - candle_last) / 40;
-            if (steps > 10)
-                steps = 10;
+        if (now - candle_last >= step_ms) {
+            long steps = (now - candle_last) / step_ms;
+            if (steps > 8)
+                steps = 8;
             while (steps-- > 0) {
                 for (i = 0; i < VOL_LEVELS; i++) {
                     uint32_t r;
                     int delta;
                     candle_rng = candle_rng * 1664525u + 1013904223u;
                     r = candle_rng;
-                    delta = (int)((r >> 16) % 25) - 12;
-                    if ((r & 0x3f) < 6)
-                        delta += (int)((r >> 8) % 31) - 15;
+                    delta = (int)((r >> 16) % 43) - 21;
+                    if ((r & 0x3f) < 4)
+                        delta += 28;
+                    else if ((r & 0x3f) == 4)
+                        delta -= 28;
                     candle_levels[i] += delta;
-                    if (candle_levels[i] < 35)
-                        candle_levels[i] = 35;
+                    if (candle_levels[i] < 10)
+                        candle_levels[i] = 10;
                     if (candle_levels[i] > 100)
                         candle_levels[i] = 100;
                 }
@@ -749,32 +767,37 @@ static void render_light_packet(unsigned char *pkt, long now) {
             int pct = brightness * candle_levels[i] / 100;
             if (pct < 1)
                 pct = 1;
-            pkt_set_rgb(pkt, i, 255, 105, 30, pct);
+            pkt_set_rgb(pkt, i, 255, 190, 60, pct);
         }
     } else {
         /* music: three 4-LED band arcs (low/mid/high) reacting to the
-         * shairport audio meter; quiet playback keeps a dim full ring. */
+         * shairport audio meter; quiet playback keeps a dim base ring.
+         * Energy maps across 4 LEDs (thresholds 0/18/36/54%) with fast
+         * attack so beats visibly jump. */
         static float meter_smooth[3];
         static const int meter_rgb[3][3] = {
             { 255, 70, 24 }, { 55, 220, 130 }, { 75, 145, 255 }
         };
         float target[3];
-        float release = 0.12f * (float)cfg.light_speed / 100.0f;
+        float release = 0.18f * (float)cfg.light_speed / 100.0f;
         int b, j;
 
-        if (release < 0.03f)
-            release = 0.03f;
-        if (release > 0.5f)
-            release = 0.5f;
+        if (release < 0.04f)
+            release = 0.04f;
+        if (release > 0.6f)
+            release = 0.6f;
         read_audio_meter(target);
         for (b = 0; b < 3; b++) {
-            float a = target[b] > meter_smooth[b] ? 0.7f : release;
+            float a = target[b] > meter_smooth[b] ? 0.85f : release;
             meter_smooth[b] += (target[b] - meter_smooth[b]) * a;
         }
         for (b = 0; b < 3; b++) {
+            float energy = meter_smooth[b] * 1.15f;
+            if (energy > 100.0f)
+                energy = 100.0f;
             for (j = 0; j < 4; j++) {
-                int pct = brightness * 10 / 100;
-                float lit = (meter_smooth[b] - (float)j * 25.0f) * 4.0f;
+                int pct = brightness * 6 / 100;
+                float lit = (energy - (float)j * 18.0f) * 5.0f;
                 if (lit > 0.0f) {
                     int lp;
                     if (lit > 100.0f)

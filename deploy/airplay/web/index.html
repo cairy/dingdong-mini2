@@ -70,7 +70,7 @@
   .ring.on.mode-rainbow .dot { background: hsl(calc(var(--i) * 30), 88%, 60%); animation: pulse 2.4s ease-in-out infinite; box-shadow: 0 0 6px rgba(255,255,255,.35); }
   .ring.on.mode-comet .dot { background: #3a2a1d; opacity: .75; }
   .ring.on.mode-comet .dot:nth-child(3n+1) { background: #ffd08a; opacity: 1; box-shadow: 0 0 8px rgba(255,190,100,.8); }
-  .ring.on.mode-candle .dot { background: #ff7a22; animation: flicker 1.2s linear infinite; }
+  .ring.on.mode-candle .dot { background: #ffbe3c; animation: flicker 1.2s linear infinite; }
   .ring.on.mode-candle .dot:nth-child(2n) { animation-duration: .9s; animation-delay: -.3s; }
   .ring.on.mode-candle .dot:nth-child(3n) { animation-duration: 1.45s; animation-delay: -.6s; }
   .ring.on.mode-music .dot { animation: pulse .85s ease-in-out infinite; box-shadow: 0 0 6px rgba(255,255,255,.28); }
@@ -80,7 +80,7 @@
   @keyframes breathe { 0%,100% { opacity: .22; } 50% { opacity: 1; } }
   @keyframes pulse { 0%,100% { opacity: .65; } 50% { opacity: 1; } }
   @keyframes flicker {
-    0%,100% { opacity: .45; } 25% { opacity: 1; } 50% { opacity: .6; } 75% { opacity: .95; }
+    0%,100% { opacity: .3; } 25% { opacity: 1; } 50% { opacity: .5; } 75% { opacity: .95; }
   }
   @media (prefers-reduced-motion: reduce) { .ring .dot { animation: none !important; } }
 
@@ -155,7 +155,7 @@
   .mode[data-mode="breathe"] .swatch { background: #ffb259; }
   .mode[data-mode="rainbow"] .swatch { background: linear-gradient(135deg, #ff5d5d, #ffe05d, #5dff95, #5db8ff, #c36bff); }
   .mode[data-mode="comet"] .swatch { background: #ffe0a8; }
-  .mode[data-mode="candle"] .swatch { background: #ff6b1a; }
+  .mode[data-mode="candle"] .swatch { background: #ffbe3c; }
   .mode[data-mode="music"] .swatch { background: linear-gradient(90deg, #ff5a28, #3ddc84, #5d8cff); }
 
   .sliders { margin-top: 6px; }
@@ -165,8 +165,14 @@
   input[type=range] {
     -webkit-appearance: none; appearance: none; width: 100%; height: 34px; background: transparent; margin: 0;
   }
-  input[type=range]::-webkit-slider-runnable-track { height: 5px; border-radius: 999px; background: #2a3444; }
-  input[type=range]::-moz-range-track { height: 5px; border-radius: 999px; background: #2a3444; }
+  input[type=range]::-webkit-slider-runnable-track {
+    height: 5px; border-radius: 999px;
+    background: linear-gradient(90deg, var(--accent) 0 var(--p, 50%), #2a3444 var(--p, 50%) 100%);
+  }
+  input[type=range]::-moz-range-track {
+    height: 5px; border-radius: 999px;
+    background: linear-gradient(90deg, var(--accent) 0 var(--p, 50%), #2a3444 var(--p, 50%) 100%);
+  }
   input[type=range]::-webkit-slider-thumb {
     -webkit-appearance: none; appearance: none; width: 22px; height: 22px; border-radius: 50%;
     background: var(--accent); border: 2px solid #1a212d; margin-top: -8.5px;
@@ -174,6 +180,7 @@
   }
   input[type=range]::-moz-range-thumb { width: 20px; height: 20px; border-radius: 50%; background: var(--accent); border: 2px solid #1a212d; }
 
+  .slider-scale { display: flex; justify-content: space-between; margin: -5px 1px 0; color: var(--muted); font-size: 10.5px; }
   .note { margin: 9px 1px 0; color: var(--muted); font-size: 11.5px; line-height: 1.5; }
 
   .stats { margin: 2px 0 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
@@ -266,8 +273,9 @@
           <input id="lightBrightness" type="range" min="1" max="100" step="1" aria-label="灯光亮度">
         </div>
         <div class="slider-row">
-          <div class="slider-head"><span>动效速度</span><span id="lightSpeedVal" class="value">--%</span></div>
+          <div class="slider-head"><span>动效速度</span><span id="lightSpeedVal" class="value">--×</span></div>
           <input id="lightSpeed" type="range" min="25" max="200" step="5" aria-label="灯光动效速度">
+          <div class="slider-scale"><span>0.25× 慢</span><span>2.0× 快</span></div>
         </div>
       </div>
       <div class="note">灯光点亮时所有灯效至少展示整环；音乐律动播放时按低/中/高音分三段跳动，静音时保持暗底。开启“仅在播放时点亮”后，未播放时整环完全熄灭；休眠/静音单灯由反馈设置独立控制。</div>
@@ -350,13 +358,26 @@
     { id: "breathe",    name: "呼吸灯",   desc: "整环缓慢明暗呼吸" },
     { id: "rainbow",    name: "彩虹流转", desc: "全彩渐变绕环旋转" },
     { id: "comet",      name: "流星",     desc: "暖色流星绕环，播放时加速" },
-    { id: "candle",     name: "烛光",     desc: "暖橙随机闪烁像烛火" },
+    { id: "candle",     name: "烛光",     desc: "暖黄随机闪烁像烛火" },
     { id: "music",      name: "音乐律动", desc: "红绿蓝三段随音乐能量跳动" }
   ];
   var MODE_NAMES = {};
   MODES.forEach(function (m) { MODE_NAMES[m.id] = m.name; });
   var TABS = ["light", "feedback", "status"];
   var $ = function (id) { return document.getElementById(id); };
+  function paintRange(el) {
+    var min = parseFloat(el.min) || 0, max = parseFloat(el.max) || 100;
+    var v = parseFloat(el.value);
+    var p = max > min ? (v - min) / (max - min) * 100 : 0;
+    el.style.setProperty("--p", Math.max(0, Math.min(100, p)) + "%");
+  }
+  function paintRanges() {
+    Array.prototype.forEach.call(document.querySelectorAll('input[type="range"]'), paintRange);
+  }
+  function fmtSpeed(v) {
+    var x = Number(v) / 100;
+    return (x % 1 === 0 ? x.toFixed(1) : x.toFixed(2).replace(/0$/, "")) + "×";
+  }
   var msgTimer = null;
   var pending = false;
   var els = {
@@ -479,7 +500,7 @@
     els.lightBrightness.value = light.brightness;
     els.lightBrightnessVal.textContent = light.brightness + "%";
     els.lightSpeed.value = light.speed;
-    els.lightSpeedVal.textContent = light.speed + "%";
+    els.lightSpeedVal.textContent = fmtSpeed(light.speed);
     els.volumeEnabled.checked = !!vol.enabled;
     els.volumeBrightness.value = vol.brightness;
     els.volumeBrightnessVal.textContent = vol.brightness + "%";
@@ -491,6 +512,7 @@
     Array.prototype.forEach.call(els.modes.children, function (b) {
       b.classList.toggle("active", b.dataset.mode === light.mode);
     });
+    paintRanges();
   }
 
   function refresh(syncControls) {
@@ -540,7 +562,10 @@
     if (!pending) send("light", { brightness: Number(els.lightBrightness.value) });
   });
   els.lightSpeed.addEventListener("input", function () {
-    els.lightSpeedVal.textContent = els.lightSpeed.value + "%";
+    els.lightSpeedVal.textContent = fmtSpeed(els.lightSpeed.value);
+  });
+  Array.prototype.forEach.call(document.querySelectorAll('input[type="range"]'), function (el) {
+    el.addEventListener("input", function () { paintRange(el); });
   });
   els.lightSpeed.addEventListener("change", function () {
     if (!pending) send("light", { speed: Number(els.lightSpeed.value) });
