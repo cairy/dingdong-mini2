@@ -35,8 +35,7 @@ DingdongMini2/
 │   ├── 1-wait-brom.cmd                  等待并锁定 MTK BROM
 │   ├── 2-flash-a-baseline.cmd           一键备份 + 刷 2018 基线
 │   ├── 2b-resume-flash.cmd              用已有备份恢复/续刷
-│   ├── check_ready.py                   环境与基线校验
-│   └── hwparam.json                     本机硬件参数（未跟踪，见备份说明）
+│   └── check_ready.py                   环境与基线校验
 ├── vendor/                              第三方工具与固件仓库（Git 忽略）
 │   ├── mt8516-speaker-firmware/         独立 Git 仓库，刷机向导与 2018 基线
 │   ├── mtkclient/                       BROM 通信工具
@@ -45,6 +44,7 @@ DingdongMini2/
 │   ├── zadig-2.9.exe                    Windows BROM WinUSB 驱动安装
 │   └── requirements-mtkclient.txt
 ├── backups/                             冷备份（Git 忽略，必须手工备份）
+│   └── <时间戳>/                          NAND 原始/解包备份、日志、hwparam.json
 ├── build/                               构建中间产物（Git 忽略，可重建）
 ├── dist/                                构建产物（Git 忽略，可重建）
 ├── .gitignore / .gitattributes
@@ -68,7 +68,7 @@ DingdongMini2/
 | 内容 | 位置 | 说明 |
 | :--- | :--- | :--- |
 | 128 MB NAND 完整备份 | `backups/<时间戳>/` | `dingdong_mini2_nand_raw_2112.bin`、descrambled、`extracted/partitions/` 全部 GPT 分区、`checksums.sha256`、日志。含本机唯一 NVRAM/MAC，体积大且不可再生，**必须复制到仓库外并妥善保存** |
-| 本机硬件参数 | `flashing/hwparam.json` | 本机设备核验记录（hwcode/MEID/SOCID）；**不要提交到 Git**，随 NAND 备份一起保存 |
+| 本机硬件参数缓存 | `backups/<时间戳>/hwparam.json` | mtkclient 在 BROM 握手时自动生成的 `hwcode`/`meid`/`socid` 缓存（本机为 `backups/20261220-205831/hwparam.json`）；可重新生成，不参与设备运行；含芯片唯一 ID，**不要提交到 Git**，已随备份保存 |
 | 设备 SSH 私钥 | `~/.ssh/dingdong_mini2_ed25519`（公钥 `.pub`） | 用来登录音箱 root 的 Ed25519 私钥；丢了可通过 USB ADB 重装新 key |
 | GitHub 推送密钥 | `~/.ssh/github_dingdong`（及 `~/.ssh/config`） | 仅本机可见，影响 `git push origin`；不属于 README 所在仓库 |
 | 设备侧配置与密钥 | `/data/etc/shadow`、`/data/etc/wpa_supplicant.conf`、`/data/etc/dropbear/`、`/data/root/.ssh/authorized_keys`、`/data/etc/ringvol.conf`、`/data/etc/shairport-sync.conf` | 重刷 USRDATA 会丢失。含密码/PSK/主机密钥，如需留存请通过 `adb pull` 备份到私密位置 |
@@ -437,6 +437,7 @@ network={
    - 通过 RAM-boot Fastboot 写入通用 `USRDATA` 并对齐 2018 签名 Slot A
    - 回收 Slot B 格式化 `ubi2:opt`（`/data/opt`）和 `ubi3:models`（`/data/models`）
 5. 若中断，可用 `flashing/2b-resume-flash.cmd [备份目录]` 复用已有完整备份继续
+6. mtkclient 在 BROM 握手时会在其工作目录生成 `hwparam.json`（`hwcode`/芯片 MEID/`socid` 缓存，可自动重建，不参与设备运行）；不要提交到 Git，建议移入对应 `backups/<时间戳>/hwparam.json` 保存（本机已整理为该位置）
 
 > **注意**：重刷 `USRDATA` 会清掉 `/data` 上的 AirPlay bundle、SSH key、已修改的密码、Wi-Fi 配置和 ringvol 定制。刷完后需要重新配网（向导支持 `--wifi-ssid` / `--wifi-psk`），重新部署 AirPlay bundle、安装 SSH key、改密并应用 key-only 设置。  
 > 原厂分区和签名边界不可修改；详细安全边界见 `vendor/mt8516-speaker-firmware/docs/hardware-notes.md`。
