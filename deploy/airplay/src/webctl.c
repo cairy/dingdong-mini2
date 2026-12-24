@@ -296,6 +296,14 @@ static int handle_api_set(int fd, const char *which, const char *body) {
                          "SET light_color_current %d,%d,%d", cr, cg, cb);
             }
         }
+        if (json_get(body, "reset_color", raw, sizeof(raw)) == 0) {
+            if (!strcmp(raw, "true") || !strcmp(raw, "1"))
+                snprintf(cmds[ncmd++], 128, "SET light_color_reset 1");
+            else if (strcmp(raw, "false") != 0 && strcmp(raw, "0") != 0) {
+                send_error(fd, 400, "Bad Request", "invalid reset_color value");
+                return 0;
+            }
+        }
     } else {
         if (json_get(body, "volume_enabled", raw, sizeof(raw)) == 0) {
             if (!strcmp(raw, "true") || !strcmp(raw, "1"))

@@ -1403,6 +1403,21 @@ static int apply_setting(const char *key, const char *val) {
         persist_light_int("light_only_when_playing", v);
         return 0;
     }
+    if (!strcmp(key, "light_color_reset")) {
+        int idx = light_mode_index(cfg.light_mode);
+        char ckey[64], cval[32];
+        if (idx < 0)
+            return -1;
+        cfg.light_color[idx][0] = light_color_defaults[idx][0];
+        cfg.light_color[idx][1] = light_color_defaults[idx][1];
+        cfg.light_color[idx][2] = light_color_defaults[idx][2];
+        snprintf(ckey, sizeof(ckey), "light_color_%s", light_modes[idx]);
+        snprintf(cval, sizeof(cval), "%d,%d,%d",
+                 cfg.light_color[idx][0], cfg.light_color[idx][1],
+                 cfg.light_color[idx][2]);
+        config_update_file(LIGHTING_CONFIG_FILE, ckey, cval);
+        return 0;
+    }
     if (!strcmp(key, "light_color") || !strcmp(key, "light_color_current")) {
         int r, g, b, idx;
         char extra;

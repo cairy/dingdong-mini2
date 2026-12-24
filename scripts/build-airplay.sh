@@ -524,13 +524,14 @@ static uint32_t dd_meter_samples = 0;
 static float dd_meter_lp_bass = 0.0f;
 static float dd_meter_lp_mid = 0.0f;
 
-static void dd_meter_update(const float *fbufs, unsigned int frames,
-                            float total_gain) {
+static void dd_meter_update(const float *fbufs, unsigned int frames) {
   unsigned int i;
   float a_bass = 1.0f - expf(-2.0f * (float)M_PI * 180.0f / 44100.0f);
   float a_mid = 1.0f - expf(-2.0f * (float)M_PI * 1200.0f / 44100.0f);
   uint64_t now_ns = get_absolute_time_in_ns();
-  const float scale = total_gain / 2147483648.0f;
+  // Meter the unattenuated DSP input: if the AirPlay or device volume is
+  // turned down, post-volume energy collapses and the ring stops moving.
+  const float scale = 1.0f / 2147483648.0f;
 
   if (dd_meter_last_ns == 0)
     dd_meter_last_ns = now_ns;
@@ -624,7 +625,7 @@ static void dd_meter_update(const float *fbufs, unsigned int frames,
   // from ringvol multiplies in on top of the AirPlay volume (gain).
   float total_gain = gain * ddingdong_device_volume_gain() * 0.7079458f;
   // fbufs is planar here, so the first channel holds all frames contiguously.
-  dd_meter_update(fbufs, channel_length, total_gain);
+  dd_meter_update(fbufs, channel_length);
   for (channel_number = 0; channel_number < number_of_channels; channel_number++) {
     for (sample_index = 0; sample_index < channel_length; sample_index++) {
       *sample_pointer = loudness_process(&loudness_filters[channel_number],

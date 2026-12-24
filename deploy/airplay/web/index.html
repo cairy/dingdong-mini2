@@ -185,6 +185,15 @@
   .color-row label { width: 13px; text-align: center; font-size: 12.8px; font-weight: 650; }
   .color-row input[type=range] { flex: 1; min-width: 0; }
   .color-row .value { width: 28px; text-align: right; }
+  .color-actions { display: flex; justify-content: flex-end; margin-top: 6px; }
+  .color-reset {
+    appearance: none; cursor: pointer; color: #cfd8e6; font: inherit;
+    font-size: 11.8px; font-weight: 600; padding: 6px 11px; border-radius: 8px;
+    background: rgba(255,255,255,.06); border: 1px solid var(--line);
+    transition: border-color .15s, background .15s;
+  }
+  .color-reset:active { background: rgba(255,255,255,.13); }
+  .color-reset:focus-visible { outline: 2px solid var(--accent2); outline-offset: 2px; }
 
   .sliders { margin-top: 6px; }
   .slider-row { padding: 5px 0 2px; }
@@ -317,6 +326,9 @@
             <label for="lightColorB">B</label>
             <input id="lightColorB" type="range" min="0" max="255" step="1" aria-label="蓝色通道">
             <span id="lightColorBVal" class="value">--</span>
+          </div>
+          <div class="color-actions">
+            <button id="lightColorReset" class="color-reset" type="button">恢复初始设置</button>
           </div>
         </div>
       </details>
@@ -511,6 +523,7 @@
     lightColorR: $("lightColorR"), lightColorRVal: $("lightColorRVal"),
     lightColorG: $("lightColorG"), lightColorGVal: $("lightColorGVal"),
     lightColorB: $("lightColorB"), lightColorBVal: $("lightColorBVal"),
+    lightColorReset: $("lightColorReset"),
     volumeEnabled: $("volumeEnabled"),
     volumeBrightness: $("volumeBrightness"), volumeBrightnessVal: $("volumeBrightnessVal"),
     barHold: $("barHold"), barHoldVal: $("barHoldVal"),
@@ -733,6 +746,12 @@
       var c = readColorInputs();
       if (!pending) send("light", { color_r: c[0], color_g: c[1], color_b: c[2] });
     });
+  });
+  els.lightColorReset.addEventListener("click", function () {
+    if (!currentLight) return;
+    var mode = currentLight.mode;
+    paintColorPreview(DEFAULT_COLORS[mode] || [255, 255, 255], mode);
+    if (!pending) send("light", { reset_color: true });
   });
 
   buildRing();
