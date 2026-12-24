@@ -40,6 +40,8 @@
  *   music (3-band reactive ring driven by shairport's audio meter file).
  *   When the light is on it keeps running while sleeping/muted; state
  *   feedback temporarily overlays it instead of replacing it for good.
+ *   Optional light_only_when_playing=1 turns the whole ring completely off
+ *   while AirPlay is idle/paused (overrides all effects incl. music base).
  *
  * Feedback has two independent settings groups in ringvol.conf:
  *   volume feedback  - amber 12-LED volume bar (enabled, brightness, hold)
@@ -120,6 +122,7 @@ typedef struct {
     int legacy_feedback_brightness;
     int bar_hold_ms;
     int light_enabled;
+    int light_only_when_playing; /* 1 = ring fully off unless playing */
     int light_brightness;      /* 1..100 percent */
     int light_speed;           /* 25..200 percent */
     char light_mode[LIGHT_MODE_MAX];
@@ -217,6 +220,7 @@ static void config_defaults(void) {
     cfg.legacy_feedback_brightness = -1;
     cfg.bar_hold_ms = BAR_HOLD_MS;
     cfg.light_enabled = 0;
+    cfg.light_only_when_playing = 0;
     cfg.light_brightness = 20;
     cfg.light_speed = 100;
     snprintf(cfg.light_mode, sizeof(cfg.light_mode), "%s", LIGHT_DEFAULT_MODE);
@@ -318,6 +322,8 @@ static void parse_config_file(const char *path) {
             cfg.bar_hold_ms = atoi(v);
         } else if (!strcmp(k, "light_enabled")) {
             cfg.light_enabled = atoi(v) ? 1 : 0;
+        } else if (!strcmp(k, "light_only_when_playing")) {
+            cfg.light_only_when_playing = atoi(v) ? 1 : 0;
         } else if (!strcmp(k, "light_brightness")) {
             cfg.light_brightness = atoi(v);
         } else if (!strcmp(k, "light_speed")) {
@@ -371,6 +377,7 @@ static void load_config(void) {
     if (cfg.bar_hold_ms < 300) cfg.bar_hold_ms = 300;
     if (cfg.bar_hold_ms > 10000) cfg.bar_hold_ms = 10000;
     cfg.light_enabled = cfg.light_enabled ? 1 : 0;
+    cfg.light_only_when_playing = cfg.light_only_when_playing ? 1 : 0;
     if (cfg.light_brightness < 1) cfg.light_brightness = 1;
     if (cfg.light_brightness > 100) cfg.light_brightness = 100;
     if (cfg.light_speed < 25) cfg.light_speed = 25;
@@ -920,10 +927,18 @@ static void flash_state_feedback(void) {
         state_flash_deadline = now_ms() + STATE_FLASH_MS;
 }
 
+/* Light actually emits now: master switch on, and either unrestricted or
+ * AirPlay is currently playing. */
+static int light_effectively_on(void) {
+    return cfg.light_enabled &&
+           (!cfg.light_only_when_playing || playing);
+}
+
 static void render_output(long now) {
     unsigned char pkt[48];
     int state_on;
     int show_indicator;
+    int light_on;
 
     if (cfg.volume_feedback_enabled && bar_deadline > now) {
         render_volume_bar_packet(pkt, bar_level);
@@ -931,16 +946,17 @@ static void render_output(long now) {
         return;
     }
 
+    light_on = light_effectively_on();
     state_on = sleeping ? !night_sleep_light_due(time(NULL)) : muted;
     show_indicator = cfg.status_feedback_enabled && state_on &&
-                     (!cfg.light_enabled || state_flash_deadline > now);
+                     (!light_on || state_flash_deadline > now);
     if (show_indicator) {
         render_indicator_packet(pkt);
         led_present(pkt);
         return;
     }
 
-    if (cfg.light_enabled) {
+    if (light_on) {
         render_light_packet(pkt, now);
         led_present(pkt);
         return;
@@ -1181,11 +1197,12 @@ static void init_state(void) {
     bar_level = level;
     bar_deadline = 0;
     state_flash_deadline = 0;
-    logmsg("started: level=%d playing=%d muted=%d sleeping=%d light=%s(%d) bright=%d vol_fb=%d/%d status_fb=%d/%d bar=%d",
+    logmsg("started: level=%d playing=%d muted=%d sleeping=%d light=%s(%d play_only=%d) bright=%d vol_fb=%d/%d status_fb=%d/%d bar=%d",
            level, playing, muted, sleeping, cfg.light_mode, cfg.light_enabled,
-           cfg.light_brightness, cfg.volume_feedback_enabled,
-           cfg.volume_feedback_brightness, cfg.status_feedback_enabled,
-           cfg.status_feedback_brightness, cfg.bar_hold_ms);
+           cfg.light_only_when_playing, cfg.light_brightness,
+           cfg.volume_feedback_enabled, cfg.volume_feedback_brightness,
+           cfg.status_feedback_enabled, cfg.status_feedback_brightness,
+           cfg.bar_hold_ms);
     render_output(now_ms());
 }
 
@@ -1245,6 +1262,7 @@ static int status_json(char *buf, size_t sz) {
     return snprintf(buf, sz,
         "{\"ok\":true,\"volume\":%d,\"playing\":%s,\"muted\":%s,\"sleeping\":%s,"
         "\"light\":{\"enabled\":%s,\"mode\":\"%s\",\"brightness\":%d,\"speed\":%d,"
+        "\"only_when_playing\":%s,"
         "\"modes\":[\"nightlight\",\"breathe\",\"rainbow\",\"comet\",\"candle\",\"music\"]},"
         "\"feedback\":{\"volume\":{\"enabled\":%s,\"brightness\":%d,"
         "\"bar_hold_ms\":%d},\"status\":{\"enabled\":%s,\"brightness\":%d}}}",
@@ -1256,6 +1274,7 @@ static int status_json(char *buf, size_t sz) {
         light_modes[idx],
         cfg.light_brightness,
         cfg.light_speed,
+        cfg.light_only_when_playing ? "true" : "false",
         cfg.volume_feedback_enabled ? "true" : "false",
         cfg.volume_feedback_brightness,
         cfg.bar_hold_ms,
@@ -1280,6 +1299,14 @@ static int apply_setting(const char *key, const char *val) {
         snprintf(cfg.light_mode, sizeof(cfg.light_mode), "%s", val);
         state_flash_deadline = 0;
         config_update_file(LIGHTING_CONFIG_FILE, "light_mode", cfg.light_mode);
+        return 0;
+    }
+    if (!strcmp(key, "light_only_when_playing")) {
+        if (parse_int_strict(val, &v) != 0 || (v != 0 && v != 1))
+            return -1;
+        cfg.light_only_when_playing = v;
+        state_flash_deadline = 0;
+        persist_light_int("light_only_when_playing", v);
         return 0;
     }
     if (!strcmp(key, "light_brightness")) {
@@ -1502,7 +1529,7 @@ int main(int argc, char **argv) {
 
     while (!stop_flag) {
         long now = now_ms();
-        long next = now + (cfg.light_enabled ? FRAME_MS : TICK_MS);
+        long next = now + (light_effectively_on() ? FRAME_MS : TICK_MS);
         int timeout;
         int n;
 
@@ -1619,8 +1646,9 @@ int main(int argc, char **argv) {
         if (reload_flag) {
             reload_flag = 0;
             load_config();
-            logmsg("config reloaded: light=%s(%d) bright=%d speed=%d vol_fb=%d/%d status_fb=%d/%d bar=%dms",
-                   cfg.light_mode, cfg.light_enabled, cfg.light_brightness,
+            logmsg("config reloaded: light=%s(%d play_only=%d) bright=%d speed=%d vol_fb=%d/%d status_fb=%d/%d bar=%dms",
+                   cfg.light_mode, cfg.light_enabled,
+                   cfg.light_only_when_playing, cfg.light_brightness,
                    cfg.light_speed, cfg.volume_feedback_enabled,
                    cfg.volume_feedback_brightness, cfg.status_feedback_enabled,
                    cfg.status_feedback_brightness, cfg.bar_hold_ms);

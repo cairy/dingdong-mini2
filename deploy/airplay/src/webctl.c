@@ -243,6 +243,16 @@ static int handle_api_set(int fd, const char *which, const char *body) {
                 return 0;
             }
         }
+        if (json_get(body, "only_when_playing", raw, sizeof(raw)) == 0) {
+            if (!strcmp(raw, "true") || !strcmp(raw, "1"))
+                snprintf(cmds[ncmd++], 128, "SET light_only_when_playing 1");
+            else if (!strcmp(raw, "false") || !strcmp(raw, "0"))
+                snprintf(cmds[ncmd++], 128, "SET light_only_when_playing 0");
+            else {
+                send_error(fd, 400, "Bad Request", "invalid only_when_playing value");
+                return 0;
+            }
+        }
         if (json_get(body, "mode", raw, sizeof(raw)) == 0) {
             if (!is_light_mode(raw)) {
                 send_error(fd, 400, "Bad Request", "invalid light mode");

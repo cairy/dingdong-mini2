@@ -129,6 +129,15 @@
   .switch input:checked + .track::after { transform: translateX(20px); background: #fff; }
   .switch input:focus-visible + .track { outline: 2px solid var(--accent2); outline-offset: 2px; }
 
+  .toggle-row {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 8px 6px 8px 10px; margin-bottom: 9px;
+    background: rgba(255,255,255,.035); border: 1px solid var(--line); border-radius: 11px;
+  }
+  .toggle-row .toggle-label { font-size: 12.8px; font-weight: 600; color: #cfd8e6; }
+  .toggle-row .toggle-hint { color: var(--muted); font-size: 11px; line-height: 1.35; margin-top: 1px; }
+  .toggle-row .switch { margin: -8px 0 -8px 0; }
+
   .modes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 7px; }
   @media (min-width: 460px) { .modes { grid-template-columns: repeat(3, minmax(0, 1fr)); } }
   .mode {
@@ -222,6 +231,16 @@
           <span class="track"></span>
         </label>
       </div>
+      <div class="toggle-row">
+        <div>
+          <div class="toggle-label">仅在播放时点亮</div>
+          <div class="toggle-hint">开启后待机/暂停时整环完全熄灭，仅播放时亮</div>
+        </div>
+        <label class="switch" title="仅在播放时点亮">
+          <input id="lightPlayOnly" type="checkbox" aria-label="仅在播放时点亮">
+          <span class="track"></span>
+        </label>
+      </div>
       <div id="modes" class="modes" role="group" aria-label="灯效模式"></div>
       <div class="sliders">
         <div class="slider-row">
@@ -233,7 +252,7 @@
           <input id="lightSpeed" type="range" min="25" max="200" step="5" aria-label="灯光动效速度">
         </div>
       </div>
-      <div class="note">所有灯效至少点亮整环；音乐律动在播放时按低/中/高音分三段跳动，静音时保持暗底；休眠/静音时灯光不受单颗状态指示影响。</div>
+      <div class="note">灯光点亮时所有灯效至少展示整环；音乐律动播放时按低/中/高音分三段跳动，静音时保持暗底。开启“仅在播放时点亮”后，未播放时整环完全熄灭；休眠/静音单灯由反馈设置独立控制。</div>
     </div>
   </section>
 
@@ -325,7 +344,7 @@
   var els = {
     msg: $("msg"), ring: $("ring"),
     pillPlayback: $("pillPlayback"), pillVolume: $("pillVolume"), pillLight: $("pillLight"),
-    lightEnabled: $("lightEnabled"), modes: $("modes"),
+    lightEnabled: $("lightEnabled"), lightPlayOnly: $("lightPlayOnly"), modes: $("modes"),
     lightBrightness: $("lightBrightness"), lightBrightnessVal: $("lightBrightnessVal"),
     lightSpeed: $("lightSpeed"), lightSpeedVal: $("lightSpeedVal"),
     volumeEnabled: $("volumeEnabled"),
@@ -408,23 +427,26 @@
   }
 
   function applyStatus(s, syncControls) {
-    var light = s.light || { enabled: false, mode: "nightlight", brightness: 20, speed: 100 };
+    var light = s.light || { enabled: false, mode: "nightlight", brightness: 20, speed: 100, only_when_playing: false };
     var fb = s.feedback || {};
     var vol = fb.volume || { enabled: false, brightness: 0, bar_hold_ms: 2000 };
     var st = fb.status || { enabled: false, brightness: 0 };
 
     var playingText = s.sleeping ? "休眠" : (s.muted ? "静音" : (s.playing ? "播放中" : "待机"));
+    var playOnly = !!light.only_when_playing;
+    var lightOn = !!light.enabled && (!playOnly || !!s.playing);
+    var lightLabel = !light.enabled ? "关" : (playOnly ? (s.playing ? "开 · 播放中" : "待播放") : "开");
     els.pillPlayback.textContent = playingText;
     els.pillPlayback.className = "pill" + (s.playing && !s.sleeping && !s.muted ? " on" : "");
     els.pillVolume.textContent = "音量 " + s.volume + "/12";
     els.pillVolume.className = "pill on";
-    els.pillLight.textContent = "灯光 " + (light.enabled ? "开" : "关");
-    els.pillLight.className = "pill" + (light.enabled ? " on" : "");
-    els.ring.className = "ring" + (light.enabled ? " on mode-" + light.mode : "");
+    els.pillLight.textContent = "灯光 " + lightLabel;
+    els.pillLight.className = "pill" + (lightOn ? " on" : "");
+    els.ring.className = "ring" + (lightOn ? " on mode-" + light.mode : "");
 
     els.statPlayback.textContent = playingText;
     els.statVolume.textContent = s.volume + " / 12";
-    els.statLight.textContent = light.enabled ? "开" : "关";
+    els.statLight.textContent = light.enabled ? (playOnly ? "开 · 仅播放" : "开") : "关";
     els.statMode.textContent = MODE_NAMES[light.mode] || light.mode;
     els.statVolumeFeedback.textContent = vol.enabled
       ? ("开 · 亮度 " + vol.brightness + "% · 停留 " + fmtSeconds(vol.bar_hold_ms))
@@ -435,6 +457,7 @@
 
     if (!syncControls) return;
     els.lightEnabled.checked = !!light.enabled;
+    els.lightPlayOnly.checked = playOnly;
     els.lightBrightness.value = light.brightness;
     els.lightBrightnessVal.textContent = light.brightness + "%";
     els.lightSpeed.value = light.speed;
@@ -488,6 +511,9 @@
 
   els.lightEnabled.addEventListener("change", function () {
     if (!pending) send("light", { enabled: els.lightEnabled.checked });
+  });
+  els.lightPlayOnly.addEventListener("change", function () {
+    if (!pending) send("light", { only_when_playing: els.lightPlayOnly.checked });
   });
   els.lightBrightness.addEventListener("input", function () {
     els.lightBrightnessVal.textContent = els.lightBrightness.value + "%";
