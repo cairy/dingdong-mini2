@@ -6,6 +6,8 @@
 - 通过通用 `USRDATA` 获得持久化 root / ADB / Dropbear SSH / RNDIS
 - 在 `/data` 上部署自编译的 Shairport Sync 5.8.2（AirPlay 2，另有 classic AirPlay 构建）
 - 按键 + 12 颗灯环：音量条、月亮键静音/休眠/唤醒、夜间休眠自动灭灯
+- O 键独立灯光控制：开关 + 5 种整环灯效（微光夜灯、呼吸、彩虹流转、流星、烛光），与音量/状态反馈分开设置
+- 局域网 Web 设置页（HTTP 80）：调整灯光、按键/状态反馈并查看状态；休眠时仍可访问
 - 针对小喇叭的固定 EQ、12 档软件音量、淡入淡出和功放时序（抑制“噗”声）
 
 > 当前设备已运行 AirPlay 2 模式；CI 同时构建 `airplay2` 和 `classic` 两种压缩包。
@@ -21,11 +23,15 @@ DingdongMini2/
 ├── .github/workflows/build-airplay.yml   GitHub Actions：构建 AirPlay 包
 ├── deploy/airplay/                       设备端部署文件（进入 bundle）
 │   ├── install.sh                        设备端安装/升级脚本
-│   ├── 90-airplay.sh                     AirPlay 看护脚本 + ringvol 启动/停止
+│   ├── 90-airplay.sh                     AirPlay 看护脚本 + ringvol/webctl 启动
 │   ├── 10-time-sync.sh                   开机校时 hook（无 RTC）
 │   ├── shairport-sync.conf               Shairport Sync 配置样例
-│   ├── ringvol.conf                      ringvol 配置（按键、音量、灯光、休眠）
-│   └── src/ringvol.c                     按键/LED/休眠守护进程源码
+│   ├── ringvol.conf                      按键/休眠/按键反馈配置样例
+│   ├── lighting.conf                     O 键灯光/灯效配置样例
+│   ├── web/index.html                    局域网设置页（随 bundle 安装）
+│   └── src/
+│       ├── ringvol.c                     按键/灯光/反馈/休眠守护进程源码
+│       └── webctl.c                      HTTP 设置页与 JSON API 源码
 ├── scripts/
 │   ├── build-airplay.sh                  Linux 交叉编译与打包脚本
 │   ├── collect-libs.py                   收集非 glibc 运行库
@@ -59,7 +65,7 @@ DingdongMini2/
 | `vendor/mt8516-speaker-firmware/.git` | 独立仓库，`origin = https://github.com/duanyudan86/mt8516-speaker-firmware.git`，提供刷机向导、2018 基线镜像与 BROM 工具 |
 | `vendor/mtkclient/` | 第三方工具本地副本，不属于本项目 Git 历史 |
 | `vendor/platform-tools/` | Google Platform-Tools r35.0.2（**fastboot 不能升级到 >=36**，否则在 `Fetching super` 处卡死） |
-| `.github/workflows/build-airplay.yml` | 每次 push 到 `main` 自动构建两种模式并将 tar.gz 上传为 Actions artifact |
+| `.github/workflows/build-airplay.yml` | 每次 push 到 `main` 自动构建两种模式并上传 Actions artifact（保留 30 天）；也可用 nightly.link 免登录下载最新成功构建 |
 
 `origin` 中保存的是本项目的脚本、配置、源码和文档。以下内容**不在远端仓库里**。
 
@@ -71,7 +77,7 @@ DingdongMini2/
 | 本机硬件参数缓存 | `backups/<时间戳>/hwparam.json` | mtkclient 在 BROM 握手时自动生成的 `hwcode`/`meid`/`socid` 缓存（本机为 `backups/20261220-205831/hwparam.json`）；可重新生成，不参与设备运行；含芯片唯一 ID，**不要提交到 Git**，已随备份保存 |
 | 设备 SSH 私钥 | `~/.ssh/dingdong_mini2_ed25519`（公钥 `.pub`） | 用来登录音箱 root 的 Ed25519 私钥；丢了可通过 USB ADB 重装新 key |
 | GitHub 推送密钥 | `~/.ssh/github_dingdong`（及 `~/.ssh/config`） | 仅本机可见，影响 `git push origin`；不属于 README 所在仓库 |
-| 设备侧配置与密钥 | `/data/etc/shadow`、`/data/etc/wpa_supplicant.conf`、`/data/etc/dropbear/`、`/data/root/.ssh/authorized_keys`、`/data/etc/ringvol.conf`、`/data/etc/shairport-sync.conf` | 重刷 USRDATA 会丢失。含密码/PSK/主机密钥，如需留存请通过 `adb pull` 备份到私密位置 |
+| 设备侧配置与密钥 | `/data/etc/shadow`、`/data/etc/wpa_supplicant.conf`、`/data/etc/dropbear/`、`/data/root/.ssh/authorized_keys`、`/data/etc/ringvol.conf`、`/data/etc/lighting.conf`、`/data/etc/shairport-sync.conf` | 重刷 USRDATA 会丢失。含密码/PSK/主机密钥，如需留存请通过 `adb pull` 备份到私密位置 |
 
 > 设备侧配置中 `shadow.backup`（`/data/root/shadow.backup`）是修改 root 密码前的自动备份。  
 > 刷机用的 `backups/` 不要上传到公共网盘或 Git 仓库。
@@ -93,10 +99,12 @@ DingdongMini2/
   - `dingdong-mini2-airplay-airplay2-5.8.2.tar.gz`（AirPlay 2，含 `nqptp`）
   - `dingdong-mini2-airplay-classic-5.8.2.tar.gz`（仅经典 AirPlay）
 - artifact 名字分别为 `dingdong-mini2-airplay-airplay2`、`dingdong-mini2-airplay-classic`，保留 30 天
+- `main` 分支构建成功后，可免登录从 nightly.link 下载最新成功构建：`https://nightly.link/cairy/dingdong-mini2/workflows/build-airplay/main/dingdong-mini2-airplay-airplay2.zip`（`classic` 同理；需等待 Actions workflow 整体成功）
 - 产物包含：
-  - `dingdong-airplay/bin/{shairport-sync,nqptp,ringvol}`
+  - `dingdong-airplay/bin/{shairport-sync,nqptp,ringvol,webctl}`
   - `dingdong-airplay/lib/`（非 glibc 运行库 + 精简 glibc 2.26 运行时）
-  - `dingdong-airplay/etc/{shairport-sync.conf,ringvol.conf}`
+  - `dingdong-airplay/etc/{shairport-sync.conf,ringvol.conf,lighting.conf}`
+  - `dingdong-airplay/share/web/index.html`（设置页）
   - `dingdong-airplay/boot.d/{90-airplay.sh,10-time-sync.sh}`
   - `dingdong-airplay/install.sh`
   - `dingdong-airplay/BUILD-INFO.txt`
@@ -137,6 +145,8 @@ MODE=airplay2 bash scripts/build-airplay.sh
 - 把 `boot.d/*.sh` 复制到 `/data/etc/boot.d`
 - 已有 `/data/etc/shairport-sync.conf` 时保留原配置，仅检查并追加 ringvol 所需 `sessioncontrol` hook；新样例保存为 `.new`
 - 已有 `/data/etc/ringvol.conf` 时保留原配置，新样例保存为 `.new`
+- 已有 `/data/etc/lighting.conf` 时保留原配置，新样例保存为 `.new`
+- 安装完成后重启设备，设置页位于 `http://<音箱IP>/`
 
 ---
 
@@ -194,15 +204,16 @@ MODE=airplay2 bash scripts/build-airplay.sh
 | `/data/etc/baseline-version` | `2018-v2.0.0-minimal` |
 | `/data/etc/boot.d/` | 开机 hook（`10-time-sync.sh`、`90-airplay.sh`），由 `custom-boot.sh` 按文件名顺序执行 |
 | `/data/etc/shairport-sync.conf` | 当前生效的 Shairport Sync 配置；升级后新样例在 `.new` |
-| `/data/etc/ringvol.conf` | 当前生效的按键/灯光/休眠配置 |
+| `/data/etc/ringvol.conf` | 当前生效的按键/休眠/按键反馈配置 |
+| `/data/etc/lighting.conf` | 当前生效的 O 键灯光设置（开关、灯效、亮度、速度） |
 | `/data/etc/wpa_supplicant.conf` | 持久 Wi-Fi 配置（明文 PSK，权限 600） |
 | `/data/etc/shadow` | root 密码（SHA-512 哈希），绑定挂载到 `/etc/shadow` |
 | `/data/etc/dropbear/` | Dropbear Ed25519 主机密钥（首次启动自动生成） |
 | `/data/root/` | root 家目录，绑定挂载到 `/home/root`；`.ssh/authorized_keys` 为 SSH 公钥；`shadow.backup` 为改密前备份 |
 | `/data/opt/shairport/` | AirPlay bundle 安装目录（位于回收的 Slot B） |
-| `/data/opt/shairport/{bin,lib,etc,share}` | 二进制（`shairport-sync`、`nqptp`、`ringvol`）、运行库、样例配置、ALSA 配置 |
-| `/data/opt/shairport/log/` | 运行日志（`shairport-sync.log`、`nqptp.log`、`ringvol.log`） |
-| `/data/opt/shairport/run/` | 状态文件（`volume.level`、`playback.state`、`muted`、`sleeping`、`*.pid`） |
+| `/data/opt/shairport/{bin,lib,etc,share}` | 二进制（`shairport-sync`、`nqptp`、`ringvol`、`webctl`）、运行库、样例配置、ALSA 配置、`share/web/index.html` |
+| `/data/opt/shairport/log/` | 运行日志（`shairport-sync.log`、`nqptp.log`、`ringvol.log`、`webctl.log`） |
+| `/data/opt/shairport/run/` | 状态文件（`volume.level`、`playback.state`、`muted`、`sleeping`、`ringvol.sock`、`*.pid`） |
 | `/data/models/` | 回收的 mtd3 空卷，预留给模型/其它数据，当前为空 |
 | `/data/usr/bin/` | `custom-boot.sh`、`android-gadget-setup`、`dd-init-storage`、`dd-wifi`、`adbd` |
 | `/data/usr/sbin/` | `dropbearmulti` 及其符号链接（`dropbear`、`dropbearkey`、`scp`） |
@@ -223,7 +234,7 @@ MODE=airplay2 bash scripts/build-airplay.sh
    - 读取 `/data/etc/wpa_supplicant.conf`，启动 `wpa_supplicant` + `udhcpc` 连 Wi-Fi
    - 清理残留原厂进程；按需保留调试服务（见 4.5 逃生开关）
    - 顺序执行 `/data/etc/boot.d/*.sh`（`10-time-sync.sh` → `90-airplay.sh`）
-4. `90-airplay.sh` 启动 ringvol、NQPTP、Shairport Sync 并进入看护循环
+4. `90-airplay.sh` 启动 ringvol、webctl、NQPTP、Shairport Sync 并进入看护循环
 
 ---
 
@@ -237,17 +248,18 @@ MODE=airplay2 bash scripts/build-airplay.sh
 | `dropbear` | `/data/usr/bin/android-gadget-setup` 生成并启动 `dropbear.service` | SSH TCP 22，启动参数 `-F -E -r /data/etc/dropbear/dropbear_ed25519_host_key -s -p 22`（`-s` = 仅公钥登录） |
 | `wpa_supplicant` + `udhcpc` | `custom-boot.sh` 根据 `/data/etc/wpa_supplicant.conf` 启动 | wlan0 连接 Wi-Fi 并通过 DHCP 取地址；配置有 `network={}` 才自动连接 |
 | `10-time-sync.sh` | `/data/etc/boot.d` hook | 无 RTC，开机通过 HTTP `Date` 响应头校时，失败回退 NTP（`ntp.aliyun.com`、`pool.ntp.org`）；日志 `/tmp/custom-boot.log` |
-| `90-airplay.sh watchdog` | `/data/etc/boot.d` hook | 每 30 秒检查/拉起 NQPTP、Shairport Sync、ringvol；日志超过 512 KB 轮转为最后 200 行；初始化音频 codec 路由、功放初始静音、关闭 wlan0 省电 |
+| `90-airplay.sh watchdog` | `/data/etc/boot.d` hook | 每 30 秒检查/拉起 NQPTP、Shairport Sync、ringvol、webctl；日志超过 512 KB 轮转为最后 200 行；初始化音频 codec 路由、功放初始静音、关闭 wlan0 省电 |
 | `nqptp` | `90-airplay.sh`（AirPlay 2 模式） | AirPlay 2 的 PTP 时钟同步服务 |
 | `shairport-sync` | `90-airplay.sh` | AirPlay 2（默认端口 7000）或 classic（端口 5000）接收与解码，使用 `/data/etc/shairport-sync.conf` |
-| `ringvol` | `90-airplay.sh` | 读取 `/dev/input/event0`、`event1` 的音量/月亮按键，写软件音量、控制 LED 灯环、维护静音/休眠状态文件 |
+| `ringvol` | `90-airplay.sh` | 读取 `/dev/input/event0`、`event1` 的音量/月亮/O 键，写软件音量、控制 LED 灯环与灯效、维护静音/休眠状态文件；监听 `run/ringvol.sock` 控制口 |
+| `webctl` | `90-airplay.sh` | 监听 TCP 80 提供设置页与 JSON API；通过 `run/ringvol.sock` 读写灯光/反馈状态，不直接操作 LED 设备；休眠时也保持运行 |
 
 `90-airplay.sh` 的行为：
 
 - `sh /data/etc/boot.d/90-airplay.sh`：正常启动流程，清除休眠标记并拉起看护（开机会自动执行）
 - `sh /data/etc/boot.d/90-airplay.sh stop`：停止 `shairport-sync` 和 `nqptp`（休眠时 ringvol 内部调用）
 - `sh /data/etc/boot.d/90-airplay.sh start`：清除休眠标记并恢复服务（唤醒时 ringvol 内部调用）
-- 只要 `/data/opt/shairport/run/sleeping` 存在，看护脚本就只保证 `ringvol` 存活，不启动 AirPlay/NQPTP
+- 只要 `/data/opt/shairport/run/sleeping` 存在，看护脚本就只保证 `ringvol` 和 `webctl` 存活，不启动 AirPlay/NQPTP
 
 > 排障时看 `/tmp/custom-boot.log`（开机流程）、`/data/opt/shairport/log/*.log`（应用日志）、`/data/opt/shairport/run/*`（状态）。
 
@@ -261,22 +273,41 @@ Shairport Sync 5.8.2 源码在构建时打补丁（见 `scripts/build-airplay.sh
 - 暂停/恢复/断流防噗声：pause 时立即刷新并重写 ALSA 尾部做淡出，重新打开/恢复时淡入；功放按 `accdet switch_control` 时序延后 35 ms 开启、先关功放再下电 codec
 - 静音：淡出后关闭功放；恢复时开功放并淡入
 - 灯环 `/dev/leds_control`：12 颗 LED 的 48 字节帧协议；固件不要写 `leds_en`（会导致整环闪烁 100 ms）
-- 按键（`/data/etc/ringvol.conf`）：
-  - 音量：12 档软件音量，按一下增减一档，显示 2 秒橙色条
-  - 月亮键短按：
-    - 播放中：静音 ↔ 恢复
-    - 未播放：进入休眠（停止 AirPlay/NQPTP，显示单颗极暗指示灯）
-    - 休眠中：唤醒并启动 AirPlay/NQPTP，显示音量条 2 秒
-  - 月亮键长按（默认 ≥1500 ms）：音量重置到 12 档；如处于静音/休眠会同时解除并唤醒
-  - 静音后流结束：等待 `mute_sleep_delay_seconds`（默认 5 秒）无新流后自动进入休眠
-  - 未静音的正常停播：不进休眠，AirPlay 保持在线
-  - 休眠指示灯：灯环编号 `sleep_led_index`（当前 `8` = 月亮键旁边那颗，硬件实测）；RGB 当前 `3/3/3`（极暗）；在 `22:00–07:00` 夜间窗口且休眠超过 `night_off_minutes`（10 分钟）后熄灭，按键时仍会临时显示反馈
+
+**设置分层（灯光与反馈互不绑定）**
+
+- **灯光**（`/data/etc/lighting.conf`，O 键专属）
+  - O 键短按：灯光总开关（默认关闭）
+  - O 键长按（默认 ≥1500 ms）：切到下一个灯效并自动点亮
+  - 5 种整环灯效：
+    - `nightlight` 微光夜灯：12 颗暖色低亮常亮，床头柔光
+    - `breathe` 呼吸：整环暖色缓慢明暗呼吸（速度 100 时约 4 秒周期）
+    - `rainbow` 彩虹流转：全彩 HSV 色轮绕环旋转（约 6 秒一圈）
+    - `comet` 流星：暗底整环 + 暖色流星拖尾旋转，播放中速度更快
+    - `candle` 烛光：12 颗暖橙独立随机抖动
+  - 亮度 1–100%，动效速度 25–200%，即时生效并保存
+  - 灯光独立于 AirPlay：休眠/静音时只要灯开着就继续显示（夜灯可以整晚用）；关闭灯光才回到单颗状态指示
+- **按键与状态反馈**（`/data/etc/ringvol.conf`）
+  - 音量键：12 档软件音量，按一下增减一档，显示琥珀色音量条；条停留时间由 `bar_hold_ms` 控制（默认 2000 ms）
+  - 月亮键短按：播放中静音 ↔ 恢复；未播放进入休眠；休眠中唤醒并启动 AirPlay/NQPTP
+  - 月亮键长按：音量重置到 12 档；如处于静音/休眠会同时解除并唤醒
+  - 静音后流结束：等待 `mute_sleep_delay_seconds`（默认 5 秒）无新流后自动进入休眠；未静音的正常停播不进休眠，AirPlay 保持在线
+  - `feedback_enabled` 为独立开关；关闭后音量/月亮键/NQPTP 行为不变，只是不再显示音量条和静音/休眠单灯指示
+  - `feedback_brightness`（0–100%）统一缩放音量条与单灯指示亮度
+  - 单颗状态指示：灯环编号 `sleep_led_index`（当前 `8` = 月亮键旁边那颗，硬件实测）；RGB 当前 `3/3/3`（极暗）；休眠时在 `22:00–07:00` 夜间窗口超过 `night_off_minutes`（10 分钟）后熄灭。该夜间自动熄灯只作用于休眠单灯指示，不关闭人为打开的灯光
+- **同时发生时的显示优先级**
+  1. 瞬时按键反馈：音量条、状态切换时约 1.5 秒的单灯确认
+  2. 持久单灯状态指示：仅当灯光关闭且反馈开启时显示静音/休眠单灯（休眠遵循夜间自动熄灭）
+  3. 灯光效果：开启时整环显示当前灯效
+  4. 全灭
+- 视觉区分：所有灯光模式都至少点亮整环（流星也保留暗底整环）；静音/休眠指示始终是单颗极暗 LED，不会与整环灯光混淆
 
 ### 3.3 配置文件与状态文件
 
 | 文件 | 说明 |
 | :--- | :--- |
-| `/data/etc/ringvol.conf` | 月亮键键码（`moon_key=249`、`o_key=237`）、夜间时段、关灯延时、静音后休眠延时、长按时长、休眠灯 RGB/位置。修改后重启 `ringvol` 或整机生效 |
+| `/data/etc/ringvol.conf` | 月亮键/O 键键码（`moon_key=249`、`o_key=237`）、夜间时段、休眠夜间熄灯延时、静音后休眠延时、长按时长、休眠灯 RGB/位置、`feedback_enabled`、`feedback_brightness`、`bar_hold_ms`。修改后重启 `ringvol` 或整机生效 |
+| `/data/etc/lighting.conf` | O 键灯光配置：`light_enabled`、`light_mode`、`light_brightness`、`light_speed`。O 键和设置页会自动原子更新并保留注释；手工编辑后重启 `ringvol`（或 `SIGHUP`）生效 |
 | `/data/etc/shairport-sync.conf` | `general`（名称、mono、60 dB tapered 音量）、`alsa`（`hw:0,0`、S16_LE）、`dsp`（loudness 补丁）、`sessioncontrol`（ringvol hooks）等 |
 | `/data/etc/wpa_supplicant.conf` | Wi-Fi 网络配置；由 `dd-wifi` 或手工编辑维护 |
 | `/data/etc/shadow` | root 密码哈希；绑定到 `/etc/shadow`，重启保留 |
@@ -285,7 +316,8 @@ Shairport Sync 5.8.2 源码在构建时打补丁（见 `scripts/build-airplay.sh
 | `/data/opt/shairport/run/playback.state` | `playing` / `stopped`，由 sessioncontrol hook 写入 |
 | `/data/opt/shairport/run/muted` | 存在即静音状态 |
 | `/data/opt/shairport/run/sleeping` | 存在即休眠状态，内容为进入休眠时的 epoch 时间，用于夜间灭灯计时 |
-| `/data/opt/shairport/run/*.pid` | 看护/服务进程 PID |
+| `/data/opt/shairport/run/ringvol.sock` | ringvol 本地 Unix 控制口（0600）；webctl 通过它读取状态、修改灯光/反馈设置 |
+| `/data/opt/shairport/run/*.pid` | 看护/服务进程 PID（含 `webctl.pid`） |
 
 ### 3.4 常用操作
 
@@ -304,29 +336,48 @@ cd D:\Code\DingdongMini2
 
 ```bash
 adb shell 'cat /data/etc/baseline-version; cat /data/opt/shairport/run/playback.state; cat /data/opt/shairport/run/volume.level; ls -la /data/opt/shairport/run'
-adb shell 'ps | grep -E "shairport|nqptp|ringvol|dropbear" | grep -v grep'
-adb shell 'netstat -ln 2>/dev/null | grep -E ":(22|7000|5000) "'
+adb shell 'ps | grep -E "shairport|nqptp|ringvol|webctl|dropbear" | grep -v grep'
+adb shell 'netstat -ln 2>/dev/null | grep -E ":(22|80|7000|5000) "'
 adb shell 'tail -n 40 /data/opt/shairport/log/shairport-sync.log'
 adb shell 'tail -n 40 /data/opt/shairport/log/ringvol.log'
+adb shell 'tail -n 40 /data/opt/shairport/log/webctl.log'
 adb shell 'cat /tmp/custom-boot.log'
 ```
 
+**Web 设置页 / JSON API**
+
+- 地址：`http://<音箱IP>/`（端口 80；设备休眠时页面和服务仍在线）
+- 页面仅提供灯光、按键/状态反馈和运行状态；不包含 Wi-Fi、root 密码或系统重刷设置
+- 页面无外部 CDN 依赖，手机可直接打开；切换/滑块修改后立刻写入配置并生效
+- API（请求体必须 `Content-Type: application/json`）：
+  - `GET /api/status`：音量、播放/静音/休眠状态，以及 `light`、`feedback` 当前设置
+  - `PUT /api/light`：`{"enabled":bool,"mode":"nightlight|breathe|rainbow|comet|candle","brightness":1-100,"speed":25-200}`，字段可任选
+  - `PUT /api/feedback`：`{"enabled":bool,"brightness":0-100,"bar_hold_ms":300-10000}`，字段可任选
+- `webctl` 只通过 `run/ringvol.sock` 转发设置，不直接写 `/dev/leds_control`；ringvol 仍是唯一 LED 控制者和配置持久化写入者
+- 仅面向可信局域网：无登录/PIN 保护，不要将 80 端口映射到公网；不通过 HTTP 传输 Wi-Fi PSK（配网仍用 `dd-wifi`）
+- 查看访问日志：`adb shell 'tail -n 40 /data/opt/shairport/log/webctl.log'`；服务异常时看护脚本会在 30 秒内拉起
+
 **修改配置并重启**
 
-- 修改 `/data/etc/ringvol.conf`：`adb push` 新配置后重启设备最稳妥（也可 `kill "$(cat /data/opt/shairport/run/ringvol.pid)"`，看护进程会在 30 秒内拉起）
+- 通过 O 键或网页修改灯光/反馈：自动写入 `/data/etc/lighting.conf` / `/data/etc/ringvol.conf`，无需重启
+- 手动编辑 `/data/etc/ringvol.conf` 或 `/data/etc/lighting.conf`：`adb push` 后重启设备最稳妥；也可向 ringvol 发 `SIGHUP` 重新加载（`kill -HUP "$(cat /data/opt/shairport/run/ringvol.pid)"`）
 - 修改 `/data/etc/shairport-sync.conf`：建议重启设备；重启只影响 AirPlay/服务配置
 - 通用重启：`adb.exe -s DDMINI2-000000 reboot`
-- 休眠/唤醒：按机身月亮键（也可通过 USB 删除/创建 `/data/opt/shairport/run/sleeping` 不推荐手工模拟）
+- 休眠/唤醒：按机身月亮键（也可通过 USB 删除/创建 `/data/opt/shairport/run/sleeping` 不推荐手工模拟）；灯光开关只按 O 键或网页控制
 
 **调试 ringvol 灯光**
 
 ```bash
 adb shell '/data/opt/shairport/lib/ld-2.26.so --library-path /data/opt/shairport/lib /data/opt/shairport/bin/ringvol test 6'
 adb shell '/data/opt/shairport/lib/ld-2.26.so --library-path /data/opt/shairport/lib /data/opt/shairport/bin/ringvol testidx 8'
+adb shell '/data/opt/shairport/lib/ld-2.26.so --library-path /data/opt/shairport/lib /data/opt/shairport/bin/ringvol testmode rainbow 3000 30'
 adb shell 'cat /data/opt/shairport/log/ringvol.log | tail -20'
 ```
 
-`ringvol test L` 显示 L/12 灯条 2 秒；`ringvol testidx N` 显示第 N 颗单灯 2 秒。测试会短暂覆盖当前 LED 画面。
+- `ringvol test L` 显示 L/12 音量条，停留 `bar_hold_ms` 后关闭
+- `ringvol testidx N` 显示第 N 颗单灯，停留 `bar_hold_ms` 后关闭
+- `ringvol testmode <mode> [毫秒] [亮度]` 预览灯效（`mode` 为 `nightlight|breathe|rainbow|comet|candle`，默认 2000 ms）
+- 测试命令直接写 LED，会短暂覆盖当前画面；daemon 正在运行时下一次刷新会重新接管，建议先通过网页/O 键验证或停掉 ringvol 再调试
 
 **SSH 登录**
 
@@ -369,7 +420,8 @@ USB ADB 是独立的 root 通道，和 SSH、AirPlay、休眠状态无关：
 - 只实现 AirPlay 接收（AirPlay 2 或 classic 构建），没有语音助手、原厂云端/麦克风应用
 - 单喇叭单声道 + 固定低音架 EQ；12 档设备侧音量；没有硬件混音器
 - 静音是设备本地静音（降为 0 + 关功放），**不能反向让手机自动暂停**；手机进度条仍会继续
-- 休眠时主动停止 AirPlay/NQPTP，手机会暂时看不到音箱，按月亮键唤醒后恢复
+- 休眠时主动停止 AirPlay/NQPTP，手机会暂时看不到音箱，按月亮键唤醒后恢复；灯光若开着会继续亮，Web 设置页保持可访问
+- Web 设置页当前只做灯光/反馈/状态，不提供 Wi-Fi 密码、root 密码、固件刷写等系统设置
 - 没有 RTC；离线 boot 时时间可能停在旧日期，联网后手动运行 `/data/etc/boot.d/10-time-sync.sh`
 
 ---
@@ -407,7 +459,7 @@ network={
 }
 ```
 
-然后重启设备即可自动连接（`custom-boot.sh` 只在文件里存在 `network={` 时启动 Wi-Fi）。配置包含明文 PSK，权限保持 `600`，不要提交到 Git 或发到公开场合。
+然后重启设备即可自动连接（`custom-boot.sh` 只在文件里存在 `network={` 时启动 Wi-Fi）。配置包含明文 PSK，权限保持 `600`，不要提交到 Git 或发到公开场合。Web 设置页不接收/显示 Wi-Fi PSK，配网仍通过 `dd-wifi` 或 USB ADB 完成。
 
 ### 4.2 开机校时
 
@@ -465,8 +517,10 @@ network={
 | 查看 USB 设备 | `vendor/platform-tools/adb.exe devices` |
 | 进入 root shell | `vendor/platform-tools/adb.exe -s DDMINI2-000000 shell` |
 | 查看基线/状态 | `adb shell 'cat /data/etc/baseline-version; cat /data/opt/shairport/run/playback.state'` |
-| 查看服务 | `adb shell 'ps \| grep -E "shairport\|nqptp\|ringvol\|dropbear" \| grep -v grep'` |
+| 查看服务 | `adb shell 'ps \| grep -E "shairport\|nqptp\|ringvol\|webctl\|dropbear" \| grep -v grep'` |
 | 查看日志 | `adb shell 'tail -n 50 /data/opt/shairport/log/shairport-sync.log'` |
+| 灯光/反馈设置 | 浏览器打开 `http://<音箱IP>/`；或 `curl http://<音箱IP>/api/status` |
+| O 键灯光 | 短按开/关灯光；长按切换灯效并点亮 |
 | 配网/改 Wi-Fi | `adb shell dd-wifi "<SSID>" "<PSK>"` |
 | 修改 root 密码 | Git Bash 运行 `bash scripts/set-device-password.sh` |
 | key 登录 | `ssh -i ~/.ssh/dingdong_mini2_ed25519 root@<音箱IP>` |
