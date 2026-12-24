@@ -36,7 +36,8 @@
  * O key (independent ambient lighting):
  *   short press = toggle light on/off (persisted in lighting.conf)
  *   long press  = cycle light effect and turn light on
- *   Light effects (full ring): nightlight, breathe, rainbow, comet, candle.
+ *   Light effects (full ring): nightlight, breathe, rainbow, comet, candle,
+ *   music (3-band reactive ring driven by shairport's audio meter file).
  *   When the light is on it keeps running while sleeping/muted; state
  *   feedback temporarily overlays it instead of replacing it for good.
  *
@@ -82,6 +83,7 @@
 #define MUTED_FILE RUN_DIR "/muted"
 #define SLEEPING_FILE RUN_DIR "/sleeping"
 #define PLAYBACK_STATE_FILE RUN_DIR "/playback.state"
+#define AUDIO_METER_FILE "/tmp/dingdong.audio.meter"
 #define CONTROL_SOCKET RUN_DIR "/ringvol.sock"
 #define RINGVOL_CONFIG_FILE "/data/etc/ringvol.conf"
 #define LIGHTING_CONFIG_FILE "/data/etc/lighting.conf"
@@ -124,7 +126,7 @@ typedef struct {
 } ringvol_config;
 
 static const char *const light_modes[] = {
-    "nightlight", "breathe", "rainbow", "comet", "candle"
+    "nightlight", "breathe", "rainbow", "comet", "candle", "music"
 };
 #define LIGHT_MODE_COUNT ((int)(sizeof(light_modes) / sizeof(light_modes[0])))
 
@@ -610,6 +612,35 @@ static void hsv_to_rgb(int h, int s, int v, int *r, int *g, int *b) {
     (void)q;
 }
 
+static uint32_t realtime_ms_u32(void) {
+    struct timespec ts;
+    clock_gettime(CLOCK_REALTIME, &ts);
+    return (uint32_t)((uint64_t)ts.tv_sec * 1000ULL +
+                      (uint64_t)ts.tv_nsec / 1000000ULL);
+}
+
+static void read_audio_meter(float out[3]) {
+    unsigned char buf[8];
+    uint32_t ts, now;
+    FILE *f = fopen(AUDIO_METER_FILE, "rb");
+
+    out[0] = out[1] = out[2] = 0.0f;
+    if (!f)
+        return;
+    if (fread(buf, 1, sizeof(buf), f) != sizeof(buf)) {
+        fclose(f);
+        return;
+    }
+    fclose(f);
+    memcpy(&ts, buf + 4, 4);
+    now = realtime_ms_u32();
+    if ((uint32_t)(now - ts) > 400u)
+        return;
+    out[0] = (float)buf[0];
+    out[1] = (float)buf[1];
+    out[2] = (float)buf[2];
+}
+
 static void render_light_packet(unsigned char *pkt, long now) {
     int mode = light_mode_index(cfg.light_mode);
     int brightness = cfg.light_brightness;
@@ -673,7 +704,7 @@ static void render_light_packet(unsigned char *pkt, long now) {
                 pkt_set_rgb(pkt, i, 255, 150, 55, base_pct);
             }
         }
-    } else {
+    } else if (mode == 4) {
         /* candle: warm independent per-LED shimmer */
         static int candle_levels[VOL_LEVELS];
         static int candle_init = 0;
@@ -712,6 +743,44 @@ static void render_light_packet(unsigned char *pkt, long now) {
             if (pct < 1)
                 pct = 1;
             pkt_set_rgb(pkt, i, 255, 105, 30, pct);
+        }
+    } else {
+        /* music: three 4-LED band arcs (low/mid/high) reacting to the
+         * shairport audio meter; quiet playback keeps a dim full ring. */
+        static float meter_smooth[3];
+        static const int meter_rgb[3][3] = {
+            { 255, 70, 24 }, { 55, 220, 130 }, { 75, 145, 255 }
+        };
+        float target[3];
+        float release = 0.12f * (float)cfg.light_speed / 100.0f;
+        int b, j;
+
+        if (release < 0.03f)
+            release = 0.03f;
+        if (release > 0.5f)
+            release = 0.5f;
+        read_audio_meter(target);
+        for (b = 0; b < 3; b++) {
+            float a = target[b] > meter_smooth[b] ? 0.7f : release;
+            meter_smooth[b] += (target[b] - meter_smooth[b]) * a;
+        }
+        for (b = 0; b < 3; b++) {
+            for (j = 0; j < 4; j++) {
+                int pct = brightness * 10 / 100;
+                float lit = (meter_smooth[b] - (float)j * 25.0f) * 4.0f;
+                if (lit > 0.0f) {
+                    int lp;
+                    if (lit > 100.0f)
+                        lit = 100.0f;
+                    lp = brightness * (int)lit / 100;
+                    if (lp > pct)
+                        pct = lp;
+                }
+                if (pct < 1)
+                    pct = 1;
+                pkt_set_rgb(pkt, b * 4 + j, meter_rgb[b][0],
+                            meter_rgb[b][1], meter_rgb[b][2], pct);
+            }
         }
     }
 }
@@ -1176,7 +1245,7 @@ static int status_json(char *buf, size_t sz) {
     return snprintf(buf, sz,
         "{\"ok\":true,\"volume\":%d,\"playing\":%s,\"muted\":%s,\"sleeping\":%s,"
         "\"light\":{\"enabled\":%s,\"mode\":\"%s\",\"brightness\":%d,\"speed\":%d,"
-        "\"modes\":[\"nightlight\",\"breathe\",\"rainbow\",\"comet\",\"candle\"]},"
+        "\"modes\":[\"nightlight\",\"breathe\",\"rainbow\",\"comet\",\"candle\",\"music\"]},"
         "\"feedback\":{\"volume\":{\"enabled\":%s,\"brightness\":%d,"
         "\"bar_hold_ms\":%d},\"status\":{\"enabled\":%s,\"brightness\":%d}}}",
         read_level(),

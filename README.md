@@ -285,6 +285,7 @@ Shairport Sync 5.8.2 源码在构建时打补丁（见 `scripts/build-airplay.sh
     - `rainbow` 彩虹流转：全彩 HSV 色轮绕环旋转（约 6 秒一圈）
     - `comet` 流星：暗底整环 + 暖色流星拖尾旋转，播放中速度更快
     - `candle` 烛光：12 颗暖橙独立随机抖动
+    - `music` 音乐律动：红/绿/蓝三段各 4 颗 LED，分别跟随低/中/高频能量跳动；静音或未播放时保留暗底整环，`light_speed` 调整回落速度
   - 亮度 1–100%，动效速度 25–200%，即时生效并保存
   - 灯光独立于 AirPlay：休眠/静音时只要灯开着就继续显示（夜灯可以整晚用）；关闭灯光才回到单颗状态指示
 - **按键与状态反馈**（`/data/etc/ringvol.conf`）
@@ -321,6 +322,7 @@ Shairport Sync 5.8.2 源码在构建时打补丁（见 `scripts/build-airplay.sh
 | `/data/opt/shairport/run/sleeping` | 存在即休眠状态，内容为进入休眠时的 epoch 时间，用于夜间灭灯计时 |
 | `/data/opt/shairport/run/ringvol.sock` | ringvol 本地 Unix 控制口（0600）；webctl 通过它读取状态、修改灯光/反馈设置 |
 | `/data/opt/shairport/run/*.pid` | 看护/服务进程 PID（含 `webctl.pid`） |
+| `/tmp/dingdong.audio.meter` | shairport loudness 浮点阶段写的 3 段音频能量（8 字节：低/中/高 0–100、填充、毫秒时间戳，~20 Hz）；ringvol `music` 灯效读取，超过 400 ms 未更新按静默处理，位于 tmpfs 不写闪存 |
 
 ### 3.4 常用操作
 
@@ -354,7 +356,7 @@ adb shell 'cat /tmp/custom-boot.log'
 - 页面无外部 CDN 依赖，手机可直接打开；顶栏实时胶囊 + 底部固定 Tab 导航（图标+文字、拇指可达，灯光 / 反馈 / 状态），一次只显示一屏，支持 `#light`/`#feedback`/`#status` 直接定位与键盘方向键切换；切换/滑块修改后立刻写入配置并生效
 - API（请求体必须 `Content-Type: application/json`）：
   - `GET /api/status`：音量、播放/静音/休眠状态，以及 `light`、`feedback.volume`、`feedback.status` 当前设置
-  - `PUT /api/light`：`{"enabled":bool,"mode":"nightlight|breathe|rainbow|comet|candle","brightness":1-100,"speed":25-200}`，字段可任选
+  - `PUT /api/light`：`{"enabled":bool,"mode":"nightlight|breathe|rainbow|comet|candle|music","brightness":1-100,"speed":25-200}`，字段可任选
   - `PUT /api/feedback`：`{"volume_enabled":bool,"volume_brightness":0-100,"bar_hold_ms":300-10000,"status_enabled":bool,"status_brightness":0-100}`，字段可任选（音量键反馈与休眠/静音指示各自独立）
 - `webctl` 只通过 `run/ringvol.sock` 转发设置，不直接写 `/dev/leds_control`；ringvol 仍是唯一 LED 控制者和配置持久化写入者
 - 仅面向可信局域网：无登录/PIN 保护，不要将 80 端口映射到公网；不通过 HTTP 传输 Wi-Fi PSK（配网仍用 `dd-wifi`）
@@ -379,7 +381,7 @@ adb shell 'cat /data/opt/shairport/log/ringvol.log | tail -20'
 
 - `ringvol test L` 显示 L/12 音量条，停留 `bar_hold_ms` 后关闭
 - `ringvol testidx N` 显示第 N 颗单灯，停留 `bar_hold_ms` 后关闭
-- `ringvol testmode <mode> [毫秒] [亮度]` 预览灯效（`mode` 为 `nightlight|breathe|rainbow|comet|candle`，默认 2000 ms）
+- `ringvol testmode <mode> [毫秒] [亮度]` 预览灯效（`mode` 为 `nightlight|breathe|rainbow|comet|candle|music`，默认 2000 ms）
 - 测试命令直接写 LED，会短暂覆盖当前画面；daemon 正在运行时下一次刷新会重新接管，建议先通过网页/O 键验证或停掉 ringvol 再调试
 
 **SSH 登录**

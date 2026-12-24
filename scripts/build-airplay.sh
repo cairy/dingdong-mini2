@@ -421,7 +421,7 @@ p = sys.argv[1]
 s = open(p, encoding="utf-8").read()
 if "DINGDONG_EQ_DEVICE_VOLUME" not in s:
     inc_old = "#include <math.h>\n"
-    inc_new = "#include <math.h>\n#include <stdio.h>\n"
+    inc_new = "#include <math.h>\n#include <stdio.h>\n#include <fcntl.h>\n#include <string.h>\n#include <time.h>\n#include <unistd.h>\n"
     if inc_new not in s:
         assert inc_old in s, "loudness.c includes layout changed"
         s = s.replace(inc_old, inc_new, 1)
@@ -510,6 +510,78 @@ static float ddingdong_device_volume_gain(void) {
   }
   return cached_gain;
 }
+
+// DINGDONG_AUDIO_METER: 3-band audio energy for the ring's music-reactive
+// mode. Written to tmpfs at ~20 Hz as 8 bytes: bass, mid, high (0..100),
+// pad, then little-endian uint32 realtime milliseconds for freshness.
+#define DINGDONG_METER_FILE "/tmp/dingdong.audio.meter"
+#define DINGDONG_METER_PERIOD_NS 50000000ULL
+
+static int dd_meter_fd = -1;
+static uint64_t dd_meter_last_ns = 0;
+static double dd_meter_e[3];
+static uint32_t dd_meter_samples = 0;
+static float dd_meter_lp_bass = 0.0f;
+static float dd_meter_lp_mid = 0.0f;
+
+static void dd_meter_update(const float *fbufs, unsigned int frames,
+                            float total_gain) {
+  unsigned int i;
+  float a_bass = 1.0f - expf(-2.0f * (float)M_PI * 180.0f / 44100.0f);
+  float a_mid = 1.0f - expf(-2.0f * (float)M_PI * 1200.0f / 44100.0f);
+  uint64_t now_ns = get_absolute_time_in_ns();
+  const float scale = total_gain / 2147483648.0f;
+
+  if (dd_meter_last_ns == 0)
+    dd_meter_last_ns = now_ns;
+  for (i = 0; i < frames; i++) {
+    float x = fbufs[i] * scale;
+    float bass, mid, high;
+    if (x > 4.0f)
+      x = 4.0f;
+    if (x < -4.0f)
+      x = -4.0f;
+    dd_meter_lp_bass += a_bass * (x - dd_meter_lp_bass);
+    dd_meter_lp_mid += a_mid * (x - dd_meter_lp_mid);
+    bass = dd_meter_lp_bass;
+    mid = dd_meter_lp_mid - dd_meter_lp_bass;
+    high = x - dd_meter_lp_mid;
+    dd_meter_e[0] += (double)bass * bass;
+    dd_meter_e[1] += (double)mid * mid;
+    dd_meter_e[2] += (double)high * high;
+    dd_meter_samples++;
+  }
+  if (now_ns - dd_meter_last_ns >= DINGDONG_METER_PERIOD_NS &&
+      dd_meter_samples > 0) {
+    unsigned char out[8];
+    static const double boost[3] = { 1.6, 1.2, 2.0 };
+    struct timespec rt;
+    uint32_t ms;
+    int b;
+    for (b = 0; b < 3; b++) {
+      double rms = sqrt(dd_meter_e[b] / (double)dd_meter_samples) * boost[b];
+      double db = 20.0 * log10(rms + 1e-9);
+      double pct = (db + 50.0) / 42.0 * 100.0;
+      if (pct < 0.0)
+        pct = 0.0;
+      if (pct > 100.0)
+        pct = 100.0;
+      out[b] = (unsigned char)(pct + 0.5);
+    }
+    out[3] = 0;
+    clock_gettime(CLOCK_REALTIME, &rt);
+    ms = (uint32_t)((uint64_t)rt.tv_sec * 1000ULL +
+                    (uint64_t)rt.tv_nsec / 1000000ULL);
+    memcpy(out + 4, &ms, 4);
+    if (dd_meter_fd < 0)
+      dd_meter_fd = open(DINGDONG_METER_FILE, O_WRONLY | O_CREAT, 0644);
+    if (dd_meter_fd >= 0)
+      (void)pwrite(dd_meter_fd, out, sizeof(out), 0);
+    dd_meter_e[0] = dd_meter_e[1] = dd_meter_e[2] = 0.0;
+    dd_meter_samples = 0;
+    dd_meter_last_ns = now_ns;
+  }
+}
 """
     if "DINGDONG_VOLUME_FILE" not in s:
         assert anchor in s, "loudness.c lps declaration layout changed"
@@ -551,6 +623,8 @@ static float ddingdong_device_volume_gain(void) {
   // -3 dB make-up keeps the +6 dB low shelf from clipping; device volume
   // from ringvol multiplies in on top of the AirPlay volume (gain).
   float total_gain = gain * ddingdong_device_volume_gain() * 0.7079458f;
+  // fbufs is planar here, so the first channel holds all frames contiguously.
+  dd_meter_update(fbufs, channel_length, total_gain);
   for (channel_number = 0; channel_number < number_of_channels; channel_number++) {
     for (sample_index = 0; sample_index < channel_length; sample_index++) {
       *sample_pointer = loudness_process(&loudness_filters[channel_number],

@@ -73,6 +73,10 @@
   .ring.on.mode-candle .dot { background: #ff7a22; animation: flicker 1.2s linear infinite; }
   .ring.on.mode-candle .dot:nth-child(2n) { animation-duration: .9s; animation-delay: -.3s; }
   .ring.on.mode-candle .dot:nth-child(3n) { animation-duration: 1.45s; animation-delay: -.6s; }
+  .ring.on.mode-music .dot { animation: pulse .85s ease-in-out infinite; box-shadow: 0 0 6px rgba(255,255,255,.28); }
+  .ring.on.mode-music .dot:nth-child(-n+4) { background: #ff5a28; }
+  .ring.on.mode-music .dot:nth-child(n+5):nth-child(-n+8) { background: #3ddc84; animation-delay: -.22s; }
+  .ring.on.mode-music .dot:nth-child(n+9) { background: #5d8cff; animation-delay: -.44s; }
   @keyframes breathe { 0%,100% { opacity: .22; } 50% { opacity: 1; } }
   @keyframes pulse { 0%,100% { opacity: .65; } 50% { opacity: 1; } }
   @keyframes flicker {
@@ -143,6 +147,7 @@
   .mode[data-mode="rainbow"] .swatch { background: linear-gradient(135deg, #ff5d5d, #ffe05d, #5dff95, #5db8ff, #c36bff); }
   .mode[data-mode="comet"] .swatch { background: #ffe0a8; }
   .mode[data-mode="candle"] .swatch { background: #ff6b1a; }
+  .mode[data-mode="music"] .swatch { background: linear-gradient(90deg, #ff5a28, #3ddc84, #5d8cff); }
 
   .sliders { margin-top: 6px; }
   .slider-row { padding: 5px 0 2px; }
@@ -159,9 +164,6 @@
     box-shadow: 0 2px 8px rgba(0,0,0,.45);
   }
   input[type=range]::-moz-range-thumb { width: 20px; height: 20px; border-radius: 50%; background: var(--accent); border: 2px solid #1a212d; }
-  #volumeBrightness, #barHold, #statusBrightness { --accent: var(--accent2); }
-  #volumeBrightness::-webkit-slider-thumb, #barHold::-webkit-slider-thumb, #statusBrightness::-webkit-slider-thumb { background: var(--accent2); }
-  #volumeBrightness::-moz-range-thumb, #barHold::-moz-range-thumb, #statusBrightness::-moz-range-thumb { background: var(--accent2); }
 
   .note { margin: 9px 1px 0; color: var(--muted); font-size: 11.5px; line-height: 1.5; }
 
@@ -231,7 +233,7 @@
           <input id="lightSpeed" type="range" min="25" max="200" step="5" aria-label="灯光动效速度">
         </div>
       </div>
-      <div class="note">所有灯效至少点亮整环；休眠/静音时灯光保持常亮，不受单颗状态指示影响。</div>
+      <div class="note">所有灯效至少点亮整环；音乐律动在播放时按低/中/高音分三段跳动，静音时保持暗底；休眠/静音时灯光不受单颗状态指示影响。</div>
     </div>
   </section>
 
@@ -311,7 +313,8 @@
     { id: "breathe",    name: "呼吸灯",   desc: "整环缓慢明暗呼吸" },
     { id: "rainbow",    name: "彩虹流转", desc: "全彩渐变绕环旋转" },
     { id: "comet",      name: "流星",     desc: "暖色流星绕环，播放时加速" },
-    { id: "candle",     name: "烛光",     desc: "暖橙随机闪烁像烛火" }
+    { id: "candle",     name: "烛光",     desc: "暖橙随机闪烁像烛火" },
+    { id: "music",      name: "音乐律动", desc: "红绿蓝三段随音乐能量跳动" }
   ];
   var MODE_NAMES = {};
   MODES.forEach(function (m) { MODE_NAMES[m.id] = m.name; });

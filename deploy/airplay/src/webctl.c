@@ -209,7 +209,7 @@ static int json_get(const char *json, const char *key, char *out, size_t outsz) 
 static int is_light_mode(const char *mode) {
     return !strcmp(mode, "nightlight") || !strcmp(mode, "breathe") ||
            !strcmp(mode, "rainbow") || !strcmp(mode, "comet") ||
-           !strcmp(mode, "candle");
+           !strcmp(mode, "candle") || !strcmp(mode, "music");
 }
 
 static int header_has_token(const char *start, size_t len, const char *token) {
