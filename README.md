@@ -351,7 +351,7 @@ adb shell 'cat /tmp/custom-boot.log'
 
 - 地址：`http://<音箱IP>/`（端口 80；设备休眠时页面和服务仍在线）
 - 页面仅提供灯光、按键/状态反馈和运行状态；不包含 Wi-Fi、root 密码或系统重刷设置
-- 页面无外部 CDN 依赖，手机可直接打开；顶栏实时胶囊 + 3 个 Tab（灯光 / 反馈 / 状态），一次只显示一屏，支持 `#light`/`#feedback`/`#status` 直接定位与键盘方向键切换；切换/滑块修改后立刻写入配置并生效
+- 页面无外部 CDN 依赖，手机可直接打开；顶栏实时胶囊 + 底部固定 Tab 导航（图标+文字、拇指可达，灯光 / 反馈 / 状态），一次只显示一屏，支持 `#light`/`#feedback`/`#status` 直接定位与键盘方向键切换；切换/滑块修改后立刻写入配置并生效
 - API（请求体必须 `Content-Type: application/json`）：
   - `GET /api/status`：音量、播放/静音/休眠状态，以及 `light`、`feedback.volume`、`feedback.status` 当前设置
   - `PUT /api/light`：`{"enabled":bool,"mode":"nightlight|breathe|rainbow|comet|candle","brightness":1-100,"speed":25-200}`，字段可任选
