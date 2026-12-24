@@ -65,12 +65,12 @@
     transform: rotate(calc(var(--i) * 30deg)) translateY(-37px);
     transition: background .25s, opacity .25s, box-shadow .25s;
   }
-  .ring.on.mode-nightlight .dot { background: #ff8c32; opacity: .75; box-shadow: 0 0 6px rgba(255,140,50,.65); }
-  .ring.on.mode-breathe .dot { background: #ff9638; animation: breathe 4s ease-in-out infinite; box-shadow: 0 0 6px rgba(255,150,55,.55); }
+  .ring.on.mode-nightlight .dot { background: var(--lc, #ff8c32); opacity: .75; box-shadow: 0 0 6px rgba(255,140,50,.65); }
+  .ring.on.mode-breathe .dot { background: var(--lc, #ff9638); animation: breathe 4s ease-in-out infinite; box-shadow: 0 0 6px rgba(255,150,55,.55); }
   .ring.on.mode-rainbow .dot { background: hsl(calc(var(--i) * 30), 88%, 60%); animation: pulse 2.4s ease-in-out infinite; box-shadow: 0 0 6px rgba(255,255,255,.35); }
-  .ring.on.mode-comet .dot { background: #3a2a1d; opacity: .75; }
-  .ring.on.mode-comet .dot:nth-child(3n+1) { background: #ffd08a; opacity: 1; box-shadow: 0 0 8px rgba(255,190,100,.8); }
-  .ring.on.mode-candle .dot { background: #ffdc00; animation: flicker 1.2s linear infinite; }
+  .ring.on.mode-comet .dot { background: var(--lc, #ff9b3c); opacity: .25; }
+  .ring.on.mode-comet .dot:nth-child(3n+1) { background: var(--lc, #ffd08a); opacity: 1; box-shadow: 0 0 8px rgba(255,220,150,.85); }
+  .ring.on.mode-candle .dot { background: var(--lc, #ffdc00); animation: flicker 1.2s linear infinite; }
   .ring.on.mode-candle .dot:nth-child(2n) { animation-duration: .9s; animation-delay: -.3s; }
   .ring.on.mode-candle .dot:nth-child(3n) { animation-duration: 1.45s; animation-delay: -.6s; }
   .ring.on.mode-music .dot { animation: pulse .85s ease-in-out infinite; box-shadow: 0 0 6px rgba(255,255,255,.28); }
@@ -157,6 +157,34 @@
   .mode[data-mode="comet"] .swatch { background: #ffe0a8; }
   .mode[data-mode="candle"] .swatch { background: #ffdc00; }
   .mode[data-mode="music"] .swatch { background: linear-gradient(90deg, #ff5a28, #3ddc84, #5d8cff); }
+
+  .color-panel {
+    margin: 8px 0 2px; border: 1px solid var(--line); border-radius: 11px;
+    background: rgba(255,255,255,.035); overflow: hidden;
+  }
+  .color-panel summary {
+    list-style: none; display: flex; align-items: center; gap: 8px;
+    min-height: 40px; padding: 5px 9px; cursor: pointer; font-size: 12.8px; color: #cfd8e6;
+  }
+  .color-panel summary::-webkit-details-marker { display: none; }
+  .color-panel summary::after {
+    content: "▾"; color: var(--muted); font-size: 11px; transition: transform .15s;
+  }
+  .color-panel[open] summary::after { transform: rotate(180deg); }
+  .color-panel summary:focus-visible { outline: 2px solid var(--accent2); outline-offset: -2px; }
+  .color-swatch {
+    width: 16px; height: 16px; border-radius: 50%; flex: 0 0 auto;
+    border: 1px solid rgba(255,255,255,.35); box-shadow: 0 0 8px rgba(0,0,0,.35);
+  }
+  .color-title { font-weight: 600; white-space: nowrap; }
+  .color-mode { color: var(--accent); }
+  .color-summary { margin-left: auto; color: #b8c4d6; font-size: 11.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
+  .color-body { padding: 0 10px 8px; border-top: 1px solid var(--line); }
+  .color-hint { color: var(--muted); font-size: 11px; line-height: 1.4; margin: 7px 0 3px; }
+  .color-row { display: flex; align-items: center; gap: 8px; }
+  .color-row label { width: 13px; text-align: center; font-size: 12.8px; font-weight: 650; }
+  .color-row input[type=range] { flex: 1; min-width: 0; }
+  .color-row .value { width: 28px; text-align: right; }
 
   .sliders { margin-top: 6px; }
   .slider-row { padding: 5px 0 2px; }
@@ -267,6 +295,31 @@
         </label>
       </div>
       <div id="modes" class="modes" role="group" aria-label="灯效模式"></div>
+      <details id="lightColorPanel" class="color-panel">
+        <summary>
+          <span id="lightColorSwatch" class="color-swatch"></span>
+          <span class="color-title">灯效颜色 <span id="lightColorModeName" class="color-mode"></span></span>
+          <span id="lightColorSummary" class="color-summary">--</span>
+        </summary>
+        <div class="color-body">
+          <div id="lightColorHint" class="color-hint">直接设定当前灯效的发光颜色</div>
+          <div class="color-row">
+            <label for="lightColorR">R</label>
+            <input id="lightColorR" type="range" min="0" max="255" step="1" aria-label="红色通道">
+            <span id="lightColorRVal" class="value">--</span>
+          </div>
+          <div class="color-row">
+            <label for="lightColorG">G</label>
+            <input id="lightColorG" type="range" min="0" max="255" step="1" aria-label="绿色通道">
+            <span id="lightColorGVal" class="value">--</span>
+          </div>
+          <div class="color-row">
+            <label for="lightColorB">B</label>
+            <input id="lightColorB" type="range" min="0" max="255" step="1" aria-label="蓝色通道">
+            <span id="lightColorBVal" class="value">--</span>
+          </div>
+        </div>
+      </details>
       <div class="sliders">
         <div class="slider-row">
           <div class="slider-head"><span>亮度</span><span id="lightBrightnessVal" class="value">--%</span></div>
@@ -278,7 +331,7 @@
           <div class="slider-scale"><span>0.25× 慢</span><span>2.0× 快</span></div>
         </div>
       </div>
-      <div class="note">灯光点亮时所有灯效至少展示整环；音乐律动播放时按低/中/高音分三段跳动，静音时保持暗底。开启“仅在播放时点亮”后，未播放时整环完全熄灭；休眠/静音单灯由反馈设置独立控制。</div>
+      <div class="note">“灯效颜色”可分别调整每个灯效的主色（R/G/B 0–255 并保存）；彩虹流转、音乐律动保留多色结构，按通道比例调整整体色调（255/255/255 为原色）。开启“仅在播放时点亮”后，未播放时整环完全熄灭。</div>
     </div>
   </section>
 
@@ -363,6 +416,12 @@
   ];
   var MODE_NAMES = {};
   MODES.forEach(function (m) { MODE_NAMES[m.id] = m.name; });
+  var DEFAULT_COLORS = {
+    nightlight: [255, 140, 45], breathe: [255, 150, 55], rainbow: [255, 255, 255],
+    comet: [255, 155, 60], candle: [255, 220, 0], music: [255, 255, 255]
+  };
+  var RAINBOW_GRAD = "linear-gradient(135deg, #ff5d5d, #ffe05d, #5dff95, #5db8ff, #c36bff)";
+  var MUSIC_GRAD = "linear-gradient(90deg, #ff5a28, #3ddc84, #5d8cff)";
   var TABS = ["light", "feedback", "status"];
   var $ = function (id) { return document.getElementById(id); };
   function paintRange(el) {
@@ -380,12 +439,78 @@
   }
   var msgTimer = null;
   var pending = false;
+  var currentLight = null;
+  function rgbCss(c) { return "rgb(" + c[0] + "," + c[1] + "," + c[2] + ")"; }
+  function isTintMode(mode) { return mode === "rainbow" || mode === "music"; }
+  function lightColorOf(light, mode) {
+    var colors = light.colors || DEFAULT_COLORS;
+    return colors[mode] || DEFAULT_COLORS[mode] || [255, 255, 255];
+  }
+  function swatchStyle(mode, c, asSummary) {
+    var neutral = c[0] === 255 && c[1] === 255 && c[2] === 255;
+    if (isTintMode(mode) && neutral)
+      return mode === "rainbow" ? RAINBOW_GRAD : MUSIC_GRAD;
+    if (asSummary && isTintMode(mode))
+      return rgbCss(c);
+    return rgbCss(c);
+  }
+  function paintColorPreview(c, mode) {
+    els.lightColorRVal.textContent = c[0];
+    els.lightColorGVal.textContent = c[1];
+    els.lightColorBVal.textContent = c[2];
+    els.lightColorSummary.textContent = "R" + c[0] + " G" + c[1] + " B" + c[2];
+    els.lightColorSwatch.style.background = swatchStyle(mode, c, true);
+    if (!isTintMode(mode)) {
+      els.ring.style.setProperty("--lc", rgbCss(c));
+      var activeSw = els.modes.querySelector(".mode.active .swatch");
+      if (activeSw) activeSw.style.background = rgbCss(c);
+    } else {
+      els.ring.style.removeProperty("--lc");
+    }
+  }
+  function syncColorControls(light) {
+    var c = lightColorOf(light, light.mode);
+    var tint = isTintMode(light.mode);
+    els.lightColorR.value = c[0];
+    els.lightColorG.value = c[1];
+    els.lightColorB.value = c[2];
+    els.lightColorModeName.textContent = "· " + (MODE_NAMES[light.mode] || light.mode);
+    els.lightColorHint.textContent = light.mode === "rainbow"
+      ? "保留彩虹色相流转，按 RGB 比例调整整体色调（255/255/255 为原色）"
+      : (light.mode === "music"
+        ? "保留低/中/高三段配色，按 RGB 比例调整整体色调（255/255/255 为原色）"
+        : (light.mode === "comet"
+          ? "设定流星主色，头部自动提亮；0–255 三通道"
+          : "直接设定当前灯效的发光颜色（0–255 三通道）"));
+    els.lightColorSwatch.style.background = swatchStyle(light.mode, c, true);
+    if (tint) els.ring.style.removeProperty("--lc");
+    else els.ring.style.setProperty("--lc", rgbCss(c));
+    Array.prototype.forEach.call(els.modes.children, function (b) {
+      b.classList.toggle("active", b.dataset.mode === light.mode);
+      var sw = b.querySelector(".swatch");
+      if (!sw) return;
+      var mode = b.dataset.mode;
+      if (isTintMode(mode)) {
+        sw.style.background = "";
+        sw.style.background = mode === "rainbow" ? RAINBOW_GRAD : MUSIC_GRAD;
+      } else {
+        sw.style.background = rgbCss(lightColorOf(light, mode));
+      }
+    });
+    paintRanges();
+  }
   var els = {
     msg: $("msg"), ring: $("ring"),
     pillPlayback: $("pillPlayback"), pillVolume: $("pillVolume"), pillLight: $("pillLight"),
     lightEnabled: $("lightEnabled"), lightPlayOnly: $("lightPlayOnly"), modes: $("modes"),
     lightBrightness: $("lightBrightness"), lightBrightnessVal: $("lightBrightnessVal"),
     lightSpeed: $("lightSpeed"), lightSpeedVal: $("lightSpeedVal"),
+    lightColorPanel: $("lightColorPanel"), lightColorSwatch: $("lightColorSwatch"),
+    lightColorModeName: $("lightColorModeName"), lightColorSummary: $("lightColorSummary"),
+    lightColorHint: $("lightColorHint"),
+    lightColorR: $("lightColorR"), lightColorRVal: $("lightColorRVal"),
+    lightColorG: $("lightColorG"), lightColorGVal: $("lightColorGVal"),
+    lightColorB: $("lightColorB"), lightColorBVal: $("lightColorBVal"),
     volumeEnabled: $("volumeEnabled"),
     volumeBrightness: $("volumeBrightness"), volumeBrightnessVal: $("volumeBrightnessVal"),
     barHold: $("barHold"), barHoldVal: $("barHoldVal"),
@@ -467,6 +592,7 @@
 
   function applyStatus(s, syncControls) {
     var light = s.light || { enabled: false, mode: "nightlight", brightness: 20, speed: 100, only_when_playing: false };
+    currentLight = light;
     var fb = s.feedback || {};
     var vol = fb.volume || { enabled: false, brightness: 0, bar_hold_ms: 2000 };
     var st = fb.status || { enabled: false, brightness: 0 };
@@ -509,9 +635,7 @@
     els.statusEnabled.checked = !!st.enabled;
     els.statusBrightness.value = st.brightness;
     els.statusBrightnessVal.textContent = st.brightness + "%";
-    Array.prototype.forEach.call(els.modes.children, function (b) {
-      b.classList.toggle("active", b.dataset.mode === light.mode);
-    });
+    syncColorControls(light);
     paintRanges();
   }
 
@@ -595,6 +719,20 @@
   });
   els.statusBrightness.addEventListener("change", function () {
     if (!pending) send("feedback", { status_brightness: Number(els.statusBrightness.value) });
+  });
+
+  function readColorInputs() {
+    return [Number(els.lightColorR.value), Number(els.lightColorG.value),
+            Number(els.lightColorB.value)];
+  }
+  [els.lightColorR, els.lightColorG, els.lightColorB].forEach(function (el) {
+    el.addEventListener("input", function () {
+      paintColorPreview(readColorInputs(), currentLight ? currentLight.mode : "nightlight");
+    });
+    el.addEventListener("change", function () {
+      var c = readColorInputs();
+      if (!pending) send("light", { color_r: c[0], color_g: c[1], color_b: c[2] });
+    });
   });
 
   buildRing();

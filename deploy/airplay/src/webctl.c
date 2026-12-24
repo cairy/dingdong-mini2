@@ -226,6 +226,7 @@ static int header_has_token(const char *start, size_t len, const char *token) {
 
 static int handle_api_set(int fd, const char *which, const char *body) {
     char raw[128];
+    char rr[16], rg[16], rb[16];
     char cmds[8][128];
     int ncmd = 0;
     char last[RESP_BUF];
@@ -273,6 +274,27 @@ static int handle_api_set(int fd, const char *which, const char *body) {
                 return 0;
             }
             snprintf(cmds[ncmd++], 128, "SET light_speed %d", v);
+        }
+        {
+            int hr = json_get(body, "color_r", rr, sizeof(rr)) == 0;
+            int hg = json_get(body, "color_g", rg, sizeof(rg)) == 0;
+            int hb = json_get(body, "color_b", rb, sizeof(rb)) == 0;
+            int cr = 0, cg = 0, cb = 0;
+            if (hr || hg || hb) {
+                if (!(hr && hg && hb)) {
+                    send_error(fd, 400, "Bad Request",
+                               "color_r, color_g, color_b required together");
+                    return 0;
+                }
+                if (parse_int_strict(rr, &cr) != 0 || cr < 0 || cr > 255 ||
+                    parse_int_strict(rg, &cg) != 0 || cg < 0 || cg > 255 ||
+                    parse_int_strict(rb, &cb) != 0 || cb < 0 || cb > 255) {
+                    send_error(fd, 400, "Bad Request", "invalid color (0-255)");
+                    return 0;
+                }
+                snprintf(cmds[ncmd++], 128,
+                         "SET light_color_current %d,%d,%d", cr, cg, cb);
+            }
         }
     } else {
         if (json_get(body, "volume_enabled", raw, sizeof(raw)) == 0) {

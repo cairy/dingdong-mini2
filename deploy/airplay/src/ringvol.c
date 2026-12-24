@@ -100,6 +100,7 @@
 #define STATE_POLL_MS 150
 #define STATE_FLASH_MS 1500
 #define LIGHT_MODE_MAX 24
+#define LIGHT_MODE_COUNT 6
 #define LIGHT_DEFAULT_MODE "nightlight"
 
 typedef struct {
@@ -125,13 +126,24 @@ typedef struct {
     int light_only_when_playing; /* 1 = ring fully off unless playing */
     int light_brightness;      /* 1..100 percent */
     int light_speed;           /* 25..200 percent */
+    int light_color[LIGHT_MODE_COUNT][3]; /* per-effect main RGB 0..255 */
     char light_mode[LIGHT_MODE_MAX];
 } ringvol_config;
 
-static const char *const light_modes[] = {
+static const char *const light_modes[LIGHT_MODE_COUNT] = {
     "nightlight", "breathe", "rainbow", "comet", "candle", "music"
 };
-#define LIGHT_MODE_COUNT ((int)(sizeof(light_modes) / sizeof(light_modes[0])))
+
+/* Per-effect main color defaults. Single-color effects emit this directly;
+ * rainbow/music use it as an overall channel tint (255,255,255 = neutral). */
+static const int light_color_defaults[LIGHT_MODE_COUNT][3] = {
+    { 255, 140, 45 },   /* nightlight: warm low glow */
+    { 255, 150, 55 },   /* breathe: warm glow */
+    { 255, 255, 255 },  /* rainbow: neutral tint */
+    { 255, 155, 60 },   /* comet: base + whitened head */
+    { 255, 220, 0 },    /* candle: saturated warm yellow */
+    { 255, 255, 255 }   /* music: neutral tint over 3 fixed bands */
+};
 
 static ringvol_config cfg;
 
@@ -200,6 +212,7 @@ static int parse_hhmm(const char *v, int *out_min) {
 }
 
 static void config_defaults(void) {
+    int i;
     memset(&cfg, 0, sizeof(cfg));
     cfg.night_start_min = 22 * 60;
     cfg.night_end_min = 7 * 60;
@@ -223,6 +236,11 @@ static void config_defaults(void) {
     cfg.light_only_when_playing = 0;
     cfg.light_brightness = 20;
     cfg.light_speed = 100;
+    for (i = 0; i < LIGHT_MODE_COUNT; i++) {
+        cfg.light_color[i][0] = light_color_defaults[i][0];
+        cfg.light_color[i][1] = light_color_defaults[i][1];
+        cfg.light_color[i][2] = light_color_defaults[i][2];
+    }
     snprintf(cfg.light_mode, sizeof(cfg.light_mode), "%s", LIGHT_DEFAULT_MODE);
 }
 
@@ -324,6 +342,23 @@ static void parse_config_file(const char *path) {
             cfg.light_enabled = atoi(v) ? 1 : 0;
         } else if (!strcmp(k, "light_only_when_playing")) {
             cfg.light_only_when_playing = atoi(v) ? 1 : 0;
+        } else if (!strncmp(k, "light_color_", 12)) {
+            int r, g, b, idx;
+            char extra;
+            idx = light_mode_index(k + 12);
+            if (idx >= 0 && sscanf(v, "%d,%d,%d%c", &r, &g, &b, &extra) == 3) {
+                if (r < 0) r = 0;
+                if (r > 255) r = 255;
+                if (g < 0) g = 0;
+                if (g > 255) g = 255;
+                if (b < 0) b = 0;
+                if (b > 255) b = 255;
+                cfg.light_color[idx][0] = r;
+                cfg.light_color[idx][1] = g;
+                cfg.light_color[idx][2] = b;
+            } else {
+                logmsg("bad light color '%s', keeping default", v);
+            }
         } else if (!strcmp(k, "light_brightness")) {
             cfg.light_brightness = atoi(v);
         } else if (!strcmp(k, "light_speed")) {
@@ -382,6 +417,18 @@ static void load_config(void) {
     if (cfg.light_brightness > 100) cfg.light_brightness = 100;
     if (cfg.light_speed < 25) cfg.light_speed = 25;
     if (cfg.light_speed > 200) cfg.light_speed = 200;
+    {
+        int ci;
+        for (ci = 0; ci < LIGHT_MODE_COUNT; ci++) {
+            int cc;
+            for (cc = 0; cc < 3; cc++) {
+                if (cfg.light_color[ci][cc] < 0)
+                    cfg.light_color[ci][cc] = 0;
+                if (cfg.light_color[ci][cc] > 255)
+                    cfg.light_color[ci][cc] = 255;
+            }
+        }
+    }
     if (light_mode_index(cfg.light_mode) < 0)
         snprintf(cfg.light_mode, sizeof(cfg.light_mode), "%s", LIGHT_DEFAULT_MODE);
 }
@@ -655,12 +702,14 @@ static void render_light_packet(unsigned char *pkt, long now) {
 
     if (mode < 0)
         mode = 0;
+    {
+    const int *col = cfg.light_color[mode];
     pkt_init(pkt);
 
     if (mode == 0) {
-        /* nightlight: full ring, steady warm low glow */
+        /* nightlight: full ring, steady low glow in this effect's color */
         for (i = 0; i < VOL_LEVELS; i++)
-            pkt_set_rgb(pkt, i, 255, 140, 45, brightness);
+            pkt_set_rgb(pkt, i, col[0], col[1], col[2], brightness);
     } else if (mode == 1) {
         /* breathe: whole-ring warm glow, 3 s cycle at speed=100 with a
          * deep dip (~4%) to peak (100%) so the pulse is obvious */
@@ -678,7 +727,7 @@ static void render_light_packet(unsigned char *pkt, long now) {
         if (brightness > 0 && pct < 1)
             pct = 1;
         for (i = 0; i < VOL_LEVELS; i++)
-            pkt_set_rgb(pkt, i, 255, 150, 55, pct);
+            pkt_set_rgb(pkt, i, col[0], col[1], col[2], pct);
     } else if (mode == 2) {
         /* rainbow: rotating HSV wheel with a traveling brightness wave,
          * 4 s per revolution at speed=100 (30%..100% per LED) */
@@ -692,7 +741,9 @@ static void render_light_packet(unsigned char *pkt, long now) {
             if (pct < 1)
                 pct = 1;
             hsv_to_rgb((base + i * 30) % 360, 100, 100, &r, &g, &b);
-            pkt_set_rgb(pkt, i, r, g, b, pct);
+            /* overall tint: channel scale from this effect's RGB (255=neutral) */
+            pkt_set_rgb(pkt, i, r * col[0] / 255, g * col[1] / 255,
+                        b * col[2] / 255, pct);
         }
     } else if (mode == 3) {
         /* comet: dark full-ring base + bright warm comet, faster while
@@ -700,6 +751,9 @@ static void render_light_packet(unsigned char *pkt, long now) {
         long period = (playing ? 1100 : 1600) * 100 / cfg.light_speed;
         static const int tail[5] = { 100, 72, 46, 26, 12 };
         int base_pct = brightness * 7 / 100;
+        int hr = col[0] + (255 - col[0]) * 40 / 100;
+        int hg = col[1] + (255 - col[1]) * 40 / 100;
+        int hb = col[2] + (255 - col[2]) * 40 / 100;
         long pos;
         if (period < 350)
             period = 350;
@@ -716,9 +770,9 @@ static void render_light_packet(unsigned char *pkt, long now) {
                 int pct = brightness * tail[ad] / 100;
                 if (pct < 1)
                     pct = 1;
-                pkt_set_rgb(pkt, i, 255, 200, 120, pct);
+                pkt_set_rgb(pkt, i, hr, hg, hb, pct);
             } else {
-                pkt_set_rgb(pkt, i, 255, 150, 55, base_pct);
+                pkt_set_rgb(pkt, i, col[0], col[1], col[2], base_pct);
             }
         }
     } else if (mode == 4) {
@@ -768,7 +822,7 @@ static void render_light_packet(unsigned char *pkt, long now) {
             int pct = brightness * candle_levels[i] / 100;
             if (pct < 1)
                 pct = 1;
-            pkt_set_rgb(pkt, i, 255, 220, 0, pct);
+            pkt_set_rgb(pkt, i, col[0], col[1], col[2], pct);
         }
     } else {
         /* music: three 4-LED band arcs (low/mid/high) reacting to the
@@ -809,10 +863,13 @@ static void render_light_packet(unsigned char *pkt, long now) {
                 }
                 if (pct < 1)
                     pct = 1;
-                pkt_set_rgb(pkt, b * 4 + j, meter_rgb[b][0],
-                            meter_rgb[b][1], meter_rgb[b][2], pct);
+                pkt_set_rgb(pkt, b * 4 + j,
+                            meter_rgb[b][0] * col[0] / 255,
+                            meter_rgb[b][1] * col[1] / 255,
+                            meter_rgb[b][2] * col[2] / 255, pct);
             }
         }
+    }
     }
 }
 
@@ -1287,6 +1344,13 @@ static int status_json(char *buf, size_t sz) {
         "{\"ok\":true,\"volume\":%d,\"playing\":%s,\"muted\":%s,\"sleeping\":%s,"
         "\"light\":{\"enabled\":%s,\"mode\":\"%s\",\"brightness\":%d,\"speed\":%d,"
         "\"only_when_playing\":%s,"
+        "\"colors\":{"
+        "\"nightlight\":[%d,%d,%d],"
+        "\"breathe\":[%d,%d,%d],"
+        "\"rainbow\":[%d,%d,%d],"
+        "\"comet\":[%d,%d,%d],"
+        "\"candle\":[%d,%d,%d],"
+        "\"music\":[%d,%d,%d]},"
         "\"modes\":[\"nightlight\",\"breathe\",\"rainbow\",\"comet\",\"candle\",\"music\"]},"
         "\"feedback\":{\"volume\":{\"enabled\":%s,\"brightness\":%d,"
         "\"bar_hold_ms\":%d},\"status\":{\"enabled\":%s,\"brightness\":%d}}}",
@@ -1299,6 +1363,12 @@ static int status_json(char *buf, size_t sz) {
         cfg.light_brightness,
         cfg.light_speed,
         cfg.light_only_when_playing ? "true" : "false",
+        cfg.light_color[0][0], cfg.light_color[0][1], cfg.light_color[0][2],
+        cfg.light_color[1][0], cfg.light_color[1][1], cfg.light_color[1][2],
+        cfg.light_color[2][0], cfg.light_color[2][1], cfg.light_color[2][2],
+        cfg.light_color[3][0], cfg.light_color[3][1], cfg.light_color[3][2],
+        cfg.light_color[4][0], cfg.light_color[4][1], cfg.light_color[4][2],
+        cfg.light_color[5][0], cfg.light_color[5][1], cfg.light_color[5][2],
         cfg.volume_feedback_enabled ? "true" : "false",
         cfg.volume_feedback_brightness,
         cfg.bar_hold_ms,
@@ -1331,6 +1401,24 @@ static int apply_setting(const char *key, const char *val) {
         cfg.light_only_when_playing = v;
         state_flash_deadline = 0;
         persist_light_int("light_only_when_playing", v);
+        return 0;
+    }
+    if (!strcmp(key, "light_color") || !strcmp(key, "light_color_current")) {
+        int r, g, b, idx;
+        char extra;
+        char ckey[64], cval[32];
+        if (sscanf(val, "%d,%d,%d%c", &r, &g, &b, &extra) != 3 ||
+            r < 0 || r > 255 || g < 0 || g > 255 || b < 0 || b > 255)
+            return -1;
+        idx = light_mode_index(cfg.light_mode);
+        if (idx < 0)
+            return -1;
+        cfg.light_color[idx][0] = r;
+        cfg.light_color[idx][1] = g;
+        cfg.light_color[idx][2] = b;
+        snprintf(ckey, sizeof(ckey), "light_color_%s", light_modes[idx]);
+        snprintf(cval, sizeof(cval), "%d,%d,%d", r, g, b);
+        config_update_file(LIGHTING_CONFIG_FILE, ckey, cval);
         return 0;
     }
     if (!strcmp(key, "light_brightness")) {

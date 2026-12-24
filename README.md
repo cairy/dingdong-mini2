@@ -205,7 +205,7 @@ MODE=airplay2 bash scripts/build-airplay.sh
 | `/data/etc/boot.d/` | 开机 hook（`10-time-sync.sh`、`90-airplay.sh`），由 `custom-boot.sh` 按文件名顺序执行 |
 | `/data/etc/shairport-sync.conf` | 当前生效的 Shairport Sync 配置；升级后新样例在 `.new` |
 | `/data/etc/ringvol.conf` | 当前生效的按键/休眠/按键反馈配置 |
-| `/data/etc/lighting.conf` | 当前生效的 O 键灯光设置（开关、仅播放时点亮、灯效、亮度、速度） |
+| `/data/etc/lighting.conf` | 当前生效的 O 键灯光设置（开关、仅播放时点亮、灯效、亮度、速度、各灯效独立 RGB 颜色） |
 | `/data/etc/wpa_supplicant.conf` | 持久 Wi-Fi 配置（明文 PSK，权限 600） |
 | `/data/etc/shadow` | root 密码（SHA-512 哈希），绑定挂载到 `/etc/shadow` |
 | `/data/etc/dropbear/` | Dropbear Ed25519 主机密钥（首次启动自动生成） |
@@ -284,9 +284,10 @@ Shairport Sync 5.8.2 源码在构建时打补丁（见 `scripts/build-airplay.sh
     - `breathe` 呼吸：整环暖色明暗呼吸，深谷约 4% 到峰值 100%（速度 100 时约 3 秒周期）
     - `rainbow` 彩虹流转：全彩 HSV 色轮绕环旋转并叠加行进亮度波（约 4 秒一圈，单灯 30%–100% 起伏）
     - `comet` 流星：更暗的底环（7%）+ 高对比暖色流星拖尾旋转，播放中进一步加速（待机 1.6 秒/圈、播放 1.1 秒/圈，速度 100 时）
-    - `candle` 烛光：12 颗饱和暖黄（RGB 255/220/0，无蓝通道）独立随机抖动，10%–100% 大幅明暗与偶发爆闪，`light_speed` 同时调整闪烁频率
+    - `candle` 烛光：12 颗独立随机抖动，10%–100% 大幅明暗与偶发爆闪，`light_speed` 同时调整闪烁频率（默认饱和暖黄 255/220/0，可按模式调色）
     - `music` 音乐律动：红/绿/蓝三段各 4 颗 LED，分别跟随低/中/高频能量跳动（能量阈值 0/18/36/54% 逐颗点亮、快速起跳）；静音或未播放时保留约 6% 暗底整环，`light_speed` 调整回落速度
   - 亮度 1–100%，动效速度 25–200%（网页以 0.25×–2.0× 倍数显示，刻度与滑块填充一致），即时生效并保存
+  - **灯效颜色（每模式独立 RGB，`light_color_<mode> = r,g,b`，0–255）**：网页灯光页“灯效颜色”折叠区提供 R/G/B 三通道滑块，只作用于当前选中灯效并单独保存。单色类（`nightlight`/`breathe`/`candle`/`comet`）直接以该 RGB 发光（流星头部自动混入 40% 白提亮）；`rainbow`、`music` 保留多色结构，该 RGB 作为通道比例调整整体色调（`255,255,255` 为原色）。旧配置缺少这些键时用默认值
   - **仅在播放时点亮**（`light_only_when_playing`，默认关闭）：开启后只有 `playing` 状态点亮整环，待机/暂停/休眠时整环完全熄灭（音乐律动也不再保留暗底）；关闭时按原逻辑，只要灯光开关开着就持续显示。网页灯光页有对应总开关
   - 灯光默认独立于 AirPlay：未开启“仅在播放时点亮”时，休眠/静音只要灯开着就继续显示（夜灯可以整晚用）；关闭灯光（或仅播放模式下未播放）才回到单颗状态指示
 - **按键与状态反馈**（`/data/etc/ringvol.conf`）
@@ -312,7 +313,7 @@ Shairport Sync 5.8.2 源码在构建时打补丁（见 `scripts/build-airplay.sh
 | 文件 | 说明 |
 | :--- | :--- |
 | `/data/etc/ringvol.conf` | 月亮键/O 键键码（`moon_key=249`、`o_key=237`）、夜间时段、休眠夜间熄灯延时、静音后休眠延时、长按时长、休眠灯 RGB/位置、音量反馈 `volume_feedback_enabled`/`volume_feedback_brightness`/`bar_hold_ms`、状态反馈 `status_feedback_enabled`/`status_feedback_brightness`。修改后重启 `ringvol` 或整机生效 |
-| `/data/etc/lighting.conf` | O 键灯光配置：`light_enabled`、`light_only_when_playing`、`light_mode`、`light_brightness`、`light_speed`。O 键和设置页会自动原子更新并保留注释；手工编辑后重启 `ringvol`（或 `SIGHUP`）生效 |
+| `/data/etc/lighting.conf` | O 键灯光配置：`light_enabled`、`light_only_when_playing`、`light_mode`、`light_brightness`、`light_speed`，以及每个灯效独立的 `light_color_<mode> = r,g,b`（0–255，`mode` 为 `nightlight`/`breathe`/`rainbow`/`comet`/`candle`/`music`）。O 键和设置页会自动原子更新并保留注释；手工编辑后重启 `ringvol`（或 `SIGHUP`）生效 |
 | `/data/etc/shairport-sync.conf` | `general`（名称、mono、60 dB tapered 音量）、`alsa`（`hw:0,0`、S16_LE）、`dsp`（loudness 补丁）、`sessioncontrol`（ringvol hooks）等 |
 | `/data/etc/wpa_supplicant.conf` | Wi-Fi 网络配置；由 `dd-wifi` 或手工编辑维护 |
 | `/data/etc/shadow` | root 密码哈希；绑定到 `/etc/shadow`，重启保留 |
@@ -354,10 +355,10 @@ adb shell 'cat /tmp/custom-boot.log'
 
 - 地址：`http://<音箱IP>/`（端口 80；设备休眠时页面和服务仍在线）
 - 页面仅提供灯光、按键/状态反馈和运行状态；不包含 Wi-Fi、root 密码或系统重刷设置
-- 页面无外部 CDN 依赖，手机可直接打开；顶栏实时胶囊 + Tab 导航（灯光 / 反馈 / 状态），一次只显示一屏。手机端 Tab 固定在底部便于拇指操作；`≥700px` 的桌面/平板自适应为顶部 Tab 栏、加宽页面并排显示反馈双卡。支持 `#light`/`#feedback`/`#status` 直接定位与键盘方向键切换；切换/滑块修改后立刻写入配置并生效
+- 页面无外部 CDN 依赖，手机可直接打开；顶栏实时胶囊 + Tab 导航（灯光 / 反馈 / 状态），一次只显示一屏。手机端 Tab 固定在底部便于拇指操作；`≥700px` 的桌面/平板自适应为顶部 Tab 栏、加宽页面并排显示反馈双卡。灯光页“灯效颜色”折叠区用 R/G/B 三滑块分别调整当前灯效颜色并保存，支持 `#light`/`#feedback`/`#status` 直接定位与键盘方向键切换；切换/滑块修改后立刻写入配置并生效
 - API（请求体必须 `Content-Type: application/json`）：
-  - `GET /api/status`：音量、播放/静音/休眠状态，以及 `light`、`feedback.volume`、`feedback.status` 当前设置
-  - `PUT /api/light`：`{"enabled":bool,"only_when_playing":bool,"mode":"nightlight|breathe|rainbow|comet|candle|music","brightness":1-100,"speed":25-200}`，字段可任选；`only_when_playing` 写入 `light_only_when_playing`
+  - `GET /api/status`：音量、播放/静音/休眠状态，以及 `light`（含 `colors.<mode>` 各灯效 RGB）、`feedback.volume`、`feedback.status` 当前设置
+  - `PUT /api/light`：`{"enabled":bool,"only_when_playing":bool,"mode":"nightlight|breathe|rainbow|comet|candle|music","brightness":1-100,"speed":25-200,"color_r":0-255,"color_g":0-255,"color_b":0-255}`，字段可任选；`only_when_playing` 写入 `light_only_when_playing`；三个颜色字段必须同时提供，作用于当前（或同一请求中先切换到的）灯效，并写入 `light_color_<mode>`
   - `PUT /api/feedback`：`{"volume_enabled":bool,"volume_brightness":0-100,"bar_hold_ms":300-10000,"status_enabled":bool,"status_brightness":0-100}`，字段可任选（音量键反馈与休眠/静音指示各自独立）
 - `webctl` 只通过 `run/ringvol.sock` 转发设置，不直接写 `/dev/leds_control`；ringvol 仍是唯一 LED 控制者和配置持久化写入者
 - 仅面向可信局域网：无登录/PIN 保护，不要将 80 端口映射到公网；不通过 HTTP 传输 Wi-Fi PSK（配网仍用 `dd-wifi`）
