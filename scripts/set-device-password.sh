@@ -8,6 +8,8 @@
 # PC (SHA-512 crypt) and rewrites only the root entry of /etc/shadow.
 set -euo pipefail
 
+export MSYS_NO_PATHCONV=1  # keep adb remote paths like /data/root/... literal
+
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 ADB="${ADB:-$ROOT/vendor/platform-tools/adb.exe}"
 SERIAL="${SERIAL:-DDMINI2-000000}"
