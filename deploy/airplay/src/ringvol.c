@@ -695,6 +695,19 @@ static void read_audio_meter(float out[3]) {
     out[2] = (float)buf[2];
 }
 
+/* Cheap smooth bipolar wave (-1000..1000) for ring-coherent animations.
+ * No libm dependency: a rounded parabola gives a sine-like shape. */
+static int sinlike1000(long phase, long period) {
+    long p = phase % period;
+    long x;
+    int v;
+    if (p < 0)
+        p += period;
+    x = p * 512 / period;
+    v = (int)(4000LL * x * (512 - x) / (512LL * 512LL));
+    return v * 2 - 1000;
+}
+
 static void render_light_packet(unsigned char *pkt, long now) {
     int mode = light_mode_index(cfg.light_mode);
     int brightness = cfg.light_brightness;
@@ -776,59 +789,38 @@ static void render_light_packet(unsigned char *pkt, long now) {
             }
         }
     } else if (mode == 4) {
-        /* candle: saturated golden-yellow (no blue channel) independent
-         * per-LED flicker, deep swings (10..100%) and occasional flares;
-         * speed scales step rate */
-        static int candle_levels[VOL_LEVELS];
-        static int candle_init = 0;
-        static uint32_t candle_rng = 0x9e3779b9u;
-        static long candle_last = 0;
-        long step_ms = 4000L / cfg.light_speed;
-        if (step_ms < 18)
-            step_ms = 18;
-        if (step_ms > 160)
-            step_ms = 160;
-        if (!candle_init) {
-            for (i = 0; i < VOL_LEVELS; i++)
-                candle_levels[i] = 35 + ((i * 37) % 55);
-            candle_init = 1;
-            candle_last = now;
-        }
-        if (now - candle_last >= step_ms) {
-            long steps = (now - candle_last) / step_ms;
-            if (steps > 8)
-                steps = 8;
-            while (steps-- > 0) {
-                for (i = 0; i < VOL_LEVELS; i++) {
-                    uint32_t r;
-                    int delta;
-                    candle_rng = candle_rng * 1664525u + 1013904223u;
-                    r = candle_rng;
-                    delta = (int)((r >> 16) % 43) - 21;
-                    if ((r & 0x3f) < 4)
-                        delta += 28;
-                    else if ((r & 0x3f) == 4)
-                        delta -= 28;
-                    candle_levels[i] += delta;
-                    if (candle_levels[i] < 10)
-                        candle_levels[i] = 10;
-                    if (candle_levels[i] > 100)
-                        candle_levels[i] = 100;
-                }
-            }
-            candle_last = now;
-        }
+        /* candle: coherent warm flicker tuned for an unisolated LED ring.
+         * Adjacent LEDs bleed into each other, so independent per-LED
+         * randomness averages out; drive a shared brightness swell plus a
+         * slow wave travelling around the ring, with only a small per-LED
+         * shimmer on top. Speed scales the flicker rate. */
+        long t = now * (long)cfg.light_speed / 100;
+        int common = 560
+            + 250 * sinlike1000(t, 1500) / 1000
+            + 110 * sinlike1000(t + 500, 560) / 1000
+            + 60 * sinlike1000(t + 900, 230) / 1000;
+
         for (i = 0; i < VOL_LEVELS; i++) {
-            int pct = brightness * candle_levels[i] / 100;
-            if (pct < 1)
+            int wave = 150 * sinlike1000(t - (long)i * 180, 1800) / 1000
+                     + 70 * sinlike1000(t - (long)i * 85, 900) / 1000;
+            int shimmer = 35 * sinlike1000(t + (long)i * 137, 330) / 1000;
+            int level = common + wave + shimmer;
+            int pct;
+            if (level < 8)
+                level = 8;
+            if (level > 1000)
+                level = 1000;
+            pct = brightness * level / 1000;
+            if (brightness > 0 && pct < 1)
                 pct = 1;
             pkt_set_rgb(pkt, i, col[0], col[1], col[2], pct);
         }
     } else {
         /* music: three 4-LED band arcs (low/mid/high) reacting to the
-         * shairport audio meter; quiet playback keeps a dim base ring.
-         * Energy maps across 4 LEDs (thresholds 0/18/36/54%) with fast
-         * attack so beats visibly jump. */
+         * shairport audio meter. The ring is optically coupled, so also
+         * drive a whole-ring pulse from the overall energy: each arc blends
+         * its own band with the shared pulse, and the full arc brightens
+         * smoothly instead of a staircase. Quiet keeps a dim base ring. */
         static float meter_smooth[3];
         static const int meter_rgb[3][3] = {
             { 255, 70, 24 }, { 55, 220, 130 }, { 75, 145, 255 }
@@ -846,27 +838,31 @@ static void render_light_packet(unsigned char *pkt, long now) {
             float a = target[b] > meter_smooth[b] ? 0.85f : release;
             meter_smooth[b] += (target[b] - meter_smooth[b]) * a;
         }
-        for (b = 0; b < 3; b++) {
-            float energy = meter_smooth[b] * 1.15f;
-            if (energy > 100.0f)
-                energy = 100.0f;
-            for (j = 0; j < 4; j++) {
-                int pct = brightness * 6 / 100;
-                float lit = (energy - (float)j * 18.0f) * 5.0f;
-                if (lit > 0.0f) {
-                    int lp;
-                    if (lit > 100.0f)
-                        lit = 100.0f;
-                    lp = brightness * (int)lit / 100;
-                    if (lp > pct)
-                        pct = lp;
-                }
-                if (pct < 1)
+        {
+            float e0 = meter_smooth[0];
+            float e1 = meter_smooth[1];
+            float e2 = meter_smooth[2];
+            float peak = e0 > e1 ? e0 : e1;
+            float avg, pulse;
+            if (e2 > peak)
+                peak = e2;
+            avg = e0 * 0.45f + e1 * 0.30f + e2 * 0.25f;
+            pulse = avg * 0.55f + peak * 0.45f;
+            if (pulse > 100.0f)
+                pulse = 100.0f;
+            for (b = 0; b < 3; b++) {
+                float mix = meter_smooth[b] * 0.58f + pulse * 0.42f;
+                int pct;
+                if (mix > 100.0f)
+                    mix = 100.0f;
+                pct = brightness * (6 + (int)(mix * 94.0f / 100.0f)) / 100;
+                if (brightness > 0 && pct < 1)
                     pct = 1;
-                pkt_set_rgb(pkt, b * 4 + j,
-                            meter_rgb[b][0] * col[0] / 255,
-                            meter_rgb[b][1] * col[1] / 255,
-                            meter_rgb[b][2] * col[2] / 255, pct);
+                for (j = 0; j < 4; j++)
+                    pkt_set_rgb(pkt, b * 4 + j,
+                                meter_rgb[b][0] * col[0] / 255,
+                                meter_rgb[b][1] * col[1] / 255,
+                                meter_rgb[b][2] * col[2] / 255, pct);
             }
         }
     }
