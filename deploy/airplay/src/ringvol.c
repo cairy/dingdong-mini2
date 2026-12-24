@@ -722,8 +722,9 @@ static void render_light_packet(unsigned char *pkt, long now) {
             }
         }
     } else if (mode == 4) {
-        /* candle: warm golden-yellow independent per-LED flicker, deep
-         * swings (10..100%) and occasional flares; speed scales step rate */
+        /* candle: saturated golden-yellow (no blue channel) independent
+         * per-LED flicker, deep swings (10..100%) and occasional flares;
+         * speed scales step rate */
         static int candle_levels[VOL_LEVELS];
         static int candle_init = 0;
         static uint32_t candle_rng = 0x9e3779b9u;
@@ -767,7 +768,7 @@ static void render_light_packet(unsigned char *pkt, long now) {
             int pct = brightness * candle_levels[i] / 100;
             if (pct < 1)
                 pct = 1;
-            pkt_set_rgb(pkt, i, 255, 238, 60, pct);
+            pkt_set_rgb(pkt, i, 255, 220, 0, pct);
         }
     } else {
         /* music: three 4-LED band arcs (low/mid/high) reacting to the
