@@ -66,13 +66,13 @@
   }
   .ring.on .seg { opacity: .9; }
   .ring.on.mode-nightlight .seg { opacity: .75; }
-  .ring.on.mode-breathe svg { animation: breathe 4s ease-in-out infinite; }
-  .ring.on.mode-rainbow svg { animation: ring-spin 4s linear infinite; }
+  .ring.on.mode-breathe svg { animation: breathe 3s ease-in-out infinite; }
+  .ring.on.mode-rainbow svg { animation: ring-spin 3.2s linear infinite; }
   .ring.on.mode-rainbow .seg {
-    animation: pulse 2.4s ease-in-out infinite;
-    animation-delay: calc(var(--i) * -0.2s);
+    animation: rainbow-wave 1.2s ease-in-out infinite;
+    animation-delay: calc(var(--i) * -0.1s);
   }
-  .ring.on.mode-comet svg { animation: ring-spin 2.6s linear infinite; }
+  .ring.on.mode-comet svg { animation: ring-spin 1.4s linear infinite; }
   .ring.on.mode-comet .seg { opacity: .16; }
   .ring.on.mode-comet .seg:nth-child(1) { opacity: 1; }
   .ring.on.mode-comet .seg:nth-child(2) { opacity: 1; }
@@ -91,7 +91,8 @@
   .ring.on.mode-music .seg:nth-child(n+5):nth-child(-n+8) { animation-delay: -.22s; }
   .ring.on.mode-music .seg:nth-child(n+9) { animation-delay: -.44s; }
   @keyframes breathe { 0%,100% { opacity: .28; } 50% { opacity: 1; } }
-  @keyframes pulse { 0%,100% { opacity: .6; } 50% { opacity: 1; } }
+  @keyframes rainbow-wave { 0%,100% { opacity: .32; } 50% { opacity: 1; } }
+  @keyframes pulse { 0%,100% { opacity: .35; } 50% { opacity: 1; } }
   @keyframes flicker {
     0%,100% { opacity: .35; } 25% { opacity: 1; } 50% { opacity: .55; } 75% { opacity: .95; }
   }
@@ -447,7 +448,7 @@
     comet: [255, 155, 60], candle: [255, 220, 0], music: [255, 255, 255]
   };
   var RAINBOW_GRAD = "linear-gradient(135deg, #ff5d5d, #ffe05d, #5dff95, #5db8ff, #c36bff)";
-  var MUSIC_GRAD = "linear-gradient(90deg, #ff5a28, #3ddc84, #5d8cff)";
+  var MUSIC_GRAD = "linear-gradient(90deg, rgb(255,70,24), rgb(55,220,130), rgb(75,145,255))";
   var TABS = ["light", "feedback", "status"];
   var $ = function (id) { return document.getElementById(id); };
   function paintRange(el) {
@@ -496,7 +497,7 @@
     } else if (mode === "music") {
       for (i = 0; i < 12; i++) out.push(tintRgb(MUSIC_RGB[Math.floor(i / 4)], c));
     } else if (mode === "comet") {
-      for (i = 0; i < 12; i++) out.push(i === 0 ? mixWhite(c, 40) : c);
+      for (i = 0; i < 12; i++) out.push(i < 3 ? mixWhite(c, 40) : c);
     } else {
       for (i = 0; i < 12; i++) out.push(c);
     }

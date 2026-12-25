@@ -568,6 +568,49 @@ static unsigned char scale_channel(int v, int pct) {
     return (unsigned char)val;
 }
 
+/* sRGB (0..255, same space as web preview CSS colours) -> linear PWM duty.
+ * Hardware mixes LED channels in linear light, so feeding sRGB values
+ * directly makes warm/mixed colours look washed out (e.g. sRGB 255,162,42
+ * would emit 1:0.64:0.17 linear instead of 1:0.36:0.02). Light effects use
+ * this table so the ring's light matches the colour shown on the web page;
+ * indicator/volume-bar LEDs keep raw scaling. */
+static const unsigned char srgb_linear[256] = {
+      0,   0,   0,   0,   0,   0,   0,   1,   1,   1,   1,   1,   1,   1,   1,   1,
+      1,   1,   2,   2,   2,   2,   2,   2,   2,   2,   3,   3,   3,   3,   3,   3,
+      4,   4,   4,   4,   4,   5,   5,   5,   5,   6,   6,   6,   6,   7,   7,   7,
+      8,   8,   8,   8,   9,   9,   9,  10,  10,  10,  11,  11,  12,  12,  12,  13,
+     13,  13,  14,  14,  15,  15,  16,  16,  17,  17,  17,  18,  18,  19,  19,  20,
+     20,  21,  22,  22,  23,  23,  24,  24,  25,  25,  26,  27,  27,  28,  29,  29,
+     30,  30,  31,  32,  32,  33,  34,  35,  35,  36,  37,  37,  38,  39,  40,  41,
+     41,  42,  43,  44,  45,  45,  46,  47,  48,  49,  50,  51,  51,  52,  53,  54,
+     55,  56,  57,  58,  59,  60,  61,  62,  63,  64,  65,  66,  67,  68,  69,  70,
+     71,  72,  73,  74,  76,  77,  78,  79,  80,  81,  82,  84,  85,  86,  87,  88,
+     90,  91,  92,  93,  95,  96,  97,  99, 100, 101, 103, 104, 105, 107, 108, 109,
+    111, 112, 114, 115, 116, 118, 119, 121, 122, 124, 125, 127, 128, 130, 131, 133,
+    134, 136, 138, 139, 141, 142, 144, 146, 147, 149, 151, 152, 154, 156, 157, 159,
+    161, 163, 164, 166, 168, 170, 171, 173, 175, 177, 179, 181, 183, 184, 186, 188,
+    190, 192, 194, 196, 198, 200, 202, 204, 206, 208, 210, 212, 214, 216, 218, 220,
+    222, 224, 226, 229, 231, 233, 235, 237, 239, 242, 244, 246, 248, 250, 253, 255
+};
+
+/* Scale a light-effect colour (sRGB values 0..255) by pct in linear light so
+ * hue stays constant while brightness/animations change. */
+static unsigned char scale_channel_linear(int v, int pct) {
+    int val;
+    if (v < 0)
+        v = 0;
+    if (v > 255)
+        v = 255;
+    if (pct < 0)
+        pct = 0;
+    if (pct > 100)
+        pct = 100;
+    val = ((int)srgb_linear[v] * pct + 50) / 100;
+    if (val > 255)
+        val = 255;
+    return (unsigned char)val;
+}
+
 static void pkt_init(unsigned char *pkt) {
     memset(pkt, 0, 48);
     pkt[0] = 35; /* delay in 10 ms units */
@@ -583,6 +626,16 @@ static void pkt_set_rgb(unsigned char *pkt, int idx, int r, int g, int b, int pc
     pkt[12 + idx * 3 + 0] = scale_channel(b, pct);
     pkt[12 + idx * 3 + 1] = scale_channel(g, pct);
     pkt[12 + idx * 3 + 2] = scale_channel(r, pct);
+}
+
+/* Same packet layout, but callers pass web-preview sRGB colours that are
+ * converted to linear LED duty and scaled there (hue preserved). */
+static void pkt_set_rgb_linear(unsigned char *pkt, int idx, int r, int g, int b, int pct) {
+    if (idx < 0 || idx >= VOL_LEVELS)
+        return;
+    pkt[12 + idx * 3 + 0] = scale_channel_linear(b, pct);
+    pkt[12 + idx * 3 + 1] = scale_channel_linear(g, pct);
+    pkt[12 + idx * 3 + 2] = scale_channel_linear(r, pct);
 }
 
 static void render_indicator_packet(unsigned char *pkt) {
@@ -722,7 +775,7 @@ static void render_light_packet(unsigned char *pkt, long now) {
     if (mode == 0) {
         /* nightlight: full ring, steady low glow in this effect's color */
         for (i = 0; i < VOL_LEVELS; i++)
-            pkt_set_rgb(pkt, i, col[0], col[1], col[2], brightness);
+            pkt_set_rgb_linear(pkt, i, col[0], col[1], col[2], brightness);
     } else if (mode == 1) {
         /* breathe: whole-ring warm glow, 3 s cycle at speed=100 with a
          * deep dip (~4%) to peak (100%) so the pulse is obvious */
@@ -740,7 +793,7 @@ static void render_light_packet(unsigned char *pkt, long now) {
         if (brightness > 0 && pct < 1)
             pct = 1;
         for (i = 0; i < VOL_LEVELS; i++)
-            pkt_set_rgb(pkt, i, col[0], col[1], col[2], pct);
+            pkt_set_rgb_linear(pkt, i, col[0], col[1], col[2], pct);
     } else if (mode == 2) {
         /* rainbow: rotating HSV hue wheel + one smooth brightness wave
          * travelling around the ring (8%..100%). Phase advances 1/12 cycle
@@ -758,7 +811,7 @@ static void render_light_packet(unsigned char *pkt, long now) {
                 pct = 1;
             hsv_to_rgb((base + i * 30) % 360, 100, 100, &r, &g, &b);
             /* overall tint: channel scale from this effect's RGB (255=neutral) */
-            pkt_set_rgb(pkt, i, r * col[0] / 255, g * col[1] / 255,
+            pkt_set_rgb_linear(pkt, i, r * col[0] / 255, g * col[1] / 255,
                         b * col[2] / 255, pct);
         }
     } else if (mode == 3) {
@@ -790,9 +843,12 @@ static void render_light_packet(unsigned char *pkt, long now) {
                 int pct = brightness * comet_lvl[d + 2] / 100;
                 if (brightness > 0 && pct < 1)
                     pct = 1;
-                pkt_set_rgb(pkt, i, hr, hg, hb, pct);
+                if (d <= 2) /* bright head only: 40% white lift */
+                    pkt_set_rgb_linear(pkt, i, hr, hg, hb, pct);
+                else /* tail keeps the pure effect colour */
+                    pkt_set_rgb_linear(pkt, i, col[0], col[1], col[2], pct);
             } else {
-                pkt_set_rgb(pkt, i, col[0], col[1], col[2], base_pct);
+                pkt_set_rgb_linear(pkt, i, col[0], col[1], col[2], base_pct);
             }
         }
     } else if (mode == 4) {
@@ -822,15 +878,16 @@ static void render_light_packet(unsigned char *pkt, long now) {
             pct = brightness * level / 1000;
             if (brightness > 0 && pct < 1)
                 pct = 1;
-            pkt_set_rgb(pkt, i, col[0], col[1], col[2], pct);
+            pkt_set_rgb_linear(pkt, i, col[0], col[1], col[2], pct);
         }
     } else {
         /* music: 3-band arcs driven by shairport's meter. Meter RMS values
          * sit high and tightly compressed for mastered music, so drive the
          * ring from beat transients relative to a slow per-band follower
          * with an adaptive range, blended into a whole-ring flash. Each arc
-         * keeps its vivid base colour (same values as the web preview) and
-         * only changes brightness; quiet/stopped keeps a 6% base. */
+         * keeps its vivid base colour (same sRGB values as the web preview)
+         * and only changes brightness; quiet/stopped keeps a 15% base so the
+         * hues stay recognisable instead of being crushed at 8-bit low PWM. */
         static float meter_fast[3];
         static float meter_slow[3];
         static float meter_range[3];
@@ -892,11 +949,14 @@ static void render_light_packet(unsigned char *pkt, long now) {
             out = drive * 0.55f + flash * 0.45f;
             if (out > 1.0f)
                 out = 1.0f;
-            pct = brightness * (6 + (int)(94.0f * out + 0.5f)) / 100;
+            {
+                int level = 15 + (int)(85.0f * out + 0.5f);
+                pct = (brightness * level + 50) / 100;
+            }
             if (brightness > 0 && pct < 1)
                 pct = 1;
             for (j = 0; j < 4; j++)
-                pkt_set_rgb(pkt, b * 4 + j, r, g, bl, pct);
+                pkt_set_rgb_linear(pkt, b * 4 + j, r, g, bl, pct);
         }
     }
     }
