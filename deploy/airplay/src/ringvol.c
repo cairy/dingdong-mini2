@@ -816,54 +816,81 @@ static void render_light_packet(unsigned char *pkt, long now) {
             pkt_set_rgb(pkt, i, col[0], col[1], col[2], pct);
         }
     } else {
-        /* music: three 4-LED band arcs (low/mid/high) reacting to the
-         * shairport audio meter. The ring is optically coupled, so also
-         * drive a whole-ring pulse from the overall energy: each arc blends
-         * its own band with the shared pulse, and the full arc brightens
-         * smoothly instead of a staircase. Quiet keeps a dim base ring. */
-        static float meter_smooth[3];
+        /* music: 3-band arcs driven by shairport's meter. Meter RMS values
+         * sit high and tightly compressed for mastered music, so drive the
+         * ring from beat transients relative to a slow per-band follower
+         * with an adaptive range, blended into a whole-ring flash. Each arc
+         * also flares toward white on hits; quiet/stopped keeps a 6% base. */
+        static float meter_fast[3];
+        static float meter_slow[3];
+        static float meter_range[3];
+        static int meter_init = 0;
         static const int meter_rgb[3][3] = {
             { 255, 70, 24 }, { 55, 220, 130 }, { 75, 145, 255 }
         };
-        float target[3];
-        float release = 0.18f * (float)cfg.light_speed / 100.0f;
+        float target[3], hits[3], energy[3];
+        float release = 0.28f * (float)cfg.light_speed / 100.0f;
+        float flash = 0.0f;
         int b, j;
 
-        if (release < 0.04f)
-            release = 0.04f;
-        if (release > 0.6f)
-            release = 0.6f;
+        if (release < 0.10f)
+            release = 0.10f;
+        if (release > 0.60f)
+            release = 0.60f;
         read_audio_meter(target);
-        for (b = 0; b < 3; b++) {
-            float a = target[b] > meter_smooth[b] ? 0.85f : release;
-            meter_smooth[b] += (target[b] - meter_smooth[b]) * a;
-        }
-        {
-            float e0 = meter_smooth[0];
-            float e1 = meter_smooth[1];
-            float e2 = meter_smooth[2];
-            float peak = e0 > e1 ? e0 : e1;
-            float avg, pulse;
-            if (e2 > peak)
-                peak = e2;
-            avg = e0 * 0.45f + e1 * 0.30f + e2 * 0.25f;
-            pulse = avg * 0.55f + peak * 0.45f;
-            if (pulse > 100.0f)
-                pulse = 100.0f;
+        if (!meter_init) {
             for (b = 0; b < 3; b++) {
-                float mix = meter_smooth[b] * 0.58f + pulse * 0.42f;
-                int pct;
-                if (mix > 100.0f)
-                    mix = 100.0f;
-                pct = brightness * (6 + (int)(mix * 94.0f / 100.0f)) / 100;
-                if (brightness > 0 && pct < 1)
-                    pct = 1;
-                for (j = 0; j < 4; j++)
-                    pkt_set_rgb(pkt, b * 4 + j,
-                                meter_rgb[b][0] * col[0] / 255,
-                                meter_rgb[b][1] * col[1] / 255,
-                                meter_rgb[b][2] * col[2] / 255, pct);
+                meter_fast[b] = target[b];
+                meter_slow[b] = target[b];
+                meter_range[b] = 8.0f;
             }
+            meter_init = 1;
+        }
+        for (b = 0; b < 3; b++) {
+            float e = target[b];
+            float a = e > meter_fast[b] ? 0.85f : release;
+            float dev;
+            meter_fast[b] += (e - meter_fast[b]) * a;
+            meter_slow[b] += (meter_fast[b] - meter_slow[b]) * 0.05f;
+            dev = meter_fast[b] - meter_slow[b];
+            if (dev > meter_range[b])
+                meter_range[b] = dev;
+            else
+                meter_range[b] *= 0.993f;
+            if (meter_range[b] < 6.0f)
+                meter_range[b] = 6.0f;
+            hits[b] = dev > 0.0f ? dev / meter_range[b] : 0.0f;
+            if (hits[b] > 1.0f)
+                hits[b] = 1.0f;
+            energy[b] = (meter_fast[b] - 55.0f) / 45.0f;
+            if (energy[b] < 0.0f)
+                energy[b] = 0.0f;
+            if (energy[b] > 1.0f)
+                energy[b] = 1.0f;
+            if (hits[b] > flash)
+                flash = hits[b];
+        }
+        for (b = 0; b < 3; b++) {
+            float drive = energy[b] * 0.30f + hits[b] * 0.70f;
+            float out;
+            int pct, hot, r, g, bl;
+            int base_r = meter_rgb[b][0] * col[0] / 255;
+            int base_g = meter_rgb[b][1] * col[1] / 255;
+            int base_b = meter_rgb[b][2] * col[2] / 255;
+            if (drive > 1.0f)
+                drive = 1.0f;
+            out = drive * 0.55f + flash * 0.45f;
+            if (out > 1.0f)
+                out = 1.0f;
+            pct = brightness * (6 + (int)(94.0f * out + 0.5f)) / 100;
+            if (brightness > 0 && pct < 1)
+                pct = 1;
+            hot = (int)(45.0f * out + 0.5f);
+            r = base_r + (255 - base_r) * hot / 100;
+            g = base_g + (255 - base_g) * hot / 100;
+            bl = base_b + (255 - base_b) * hot / 100;
+            for (j = 0; j < 4; j++)
+                pkt_set_rgb(pkt, b * 4 + j, r, g, bl, pct);
         }
     }
     }
