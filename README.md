@@ -7,7 +7,7 @@
 - 在 `/data` 上部署自编译的 Shairport Sync 5.8.2（AirPlay 2，另有 classic AirPlay 构建）
 - 按键 + 12 颗灯环：音量条、月亮键静音/休眠/唤醒、夜间休眠自动灭灯
 - O 键独立灯光控制：开关 + 6 种整环灯效（微光夜灯、呼吸、彩虹流转、流星、烛光、音乐律动），可设仅播放时点亮，与音量/状态反馈分开设置
-- 局域网 Web 设置页（HTTP 80，移动端 Tab 布局）：灯光、音量键反馈、休眠/静音指示、运行状态；休眠时仍可访问
+- 局域网 Web 设置页（HTTP 80，移动端 Tab 布局）：灯光、音量/状态反馈、系统（休眠开关、AirPlay 名称、夜间自动熄灯与按键/静音等待）、运行状态；休眠时仍可访问
 - 针对小喇叭的固定 EQ、12 档软件音量、淡入淡出和功放时序（抑制“噗”声）
 
 > 当前设备已运行 AirPlay 2 模式；CI 同时构建 `airplay2` 和 `classic` 两种压缩包。
@@ -354,24 +354,25 @@ adb shell 'cat /tmp/custom-boot.log'
 **Web 设置页 / JSON API**
 
 - 地址：`http://<音箱IP>/`（端口 80；设备休眠时页面和服务仍在线）
-- 页面仅提供灯光、按键/状态反馈和运行状态；不包含 Wi-Fi、root 密码或系统重刷设置
-- 页面无外部 CDN 依赖，手机可直接打开；顶栏实时胶囊 + Tab 导航（灯光 / 反馈 / 状态），一次只显示一屏。手机端 Tab 固定在底部便于拇指操作；`≥700px` 的桌面/平板自适应为顶部 Tab 栏、加宽页面并排显示反馈双卡。右上角灯环预览为 SVG 连续圆环（12 段首尾相接），与设备实体灯环一致并随当前灯效/颜色实时变化；灯光页“灯效颜色”折叠区用 R/G/B 三滑块分别调整当前灯效颜色并保存，支持 `#light`/`#feedback`/`#status` 直接定位与键盘方向键切换；切换/滑块修改后立刻写入配置并生效
+- 页面提供灯光、按键/状态反馈、常用运行参数和运行状态；不包含 Wi-Fi、root 密码或系统重刷设置
+- 页面无外部 CDN 依赖，手机可直接打开；顶栏实时胶囊 + Tab 导航（灯光 / 反馈 / 系统 / 状态），一次只显示一屏。手机端 Tab 固定在底部便于拇指操作；`≥700px` 的桌面/平板自适应为顶部 Tab 栏、加宽页面并排显示反馈双卡。右上角灯环预览为 SVG 连续圆环（12 段首尾相接），与设备实体灯环一致并随当前灯效/颜色/速度/播放状态实时变化；灯光页“灯效颜色”折叠区用 R/G/B 三滑块分别调整当前灯效颜色并保存；反馈页“休眠/静音指示”卡片可调单灯亮度、RGB 颜色（0–255）与位置（0–11，默认 8 为月亮键旁）；系统页含休眠开关、AirPlay 名称、夜间自动熄灯时段/延时、长按判定阈值与静音自动休眠等待；状态页展示当前状态。支持 `#light`/`#feedback`/`#system`/`#status` 直接定位与键盘方向键切换；切换/滑块修改后立刻写入配置并生效（AirPlay 改名会重启服务约 2 秒）
 - API（请求体必须 `Content-Type: application/json`）：
-  - `GET /api/status`：音量、播放/静音/休眠状态，以及 `light`（含 `colors.<mode>` 各灯效 RGB）、`feedback.volume`、`feedback.status` 当前设置
+  - `GET /api/status`：音量、播放/静音/休眠状态、`airplay_name`，以及 `light`（含 `colors.<mode>` 各灯效 RGB）、`feedback.volume`、`feedback.status`（含单灯 `r/g/b/index`）、`system`（`night_start`/`night_end`/`night_off_minutes`/`mute_sleep_delay_seconds`/`long_press_ms`）当前设置
   - `PUT /api/light`：`{"enabled":bool,"only_when_playing":bool,"mode":"nightlight|breathe|rainbow|comet|candle|music","brightness":1-100,"speed":25-200,"color_r":0-255,"color_g":0-255,"color_b":0-255,"reset_color":bool}`，字段可任选；`only_when_playing` 写入 `light_only_when_playing`；三个颜色字段必须同时提供，作用于当前（或同一请求中先切换到的）灯效，并写入 `light_color_<mode>`；`reset_color:true` 把当前（或同一请求先切换到的）灯效恢复为内置默认颜色并持久化
-  - `PUT /api/feedback`：`{"volume_enabled":bool,"volume_brightness":0-100,"bar_hold_ms":300-10000,"status_enabled":bool,"status_brightness":0-100}`，字段可任选（音量键反馈与休眠/静音指示各自独立）
-  - `PUT /api/sleep`：`{"sleeping":bool}`，等同月亮键短按的休眠/唤醒：`true` 立即写入休眠标志并停止 AirPlay/NQPTP（播放中也可强制休眠），`false` 清除休眠标志、显示音量条并重启 AirPlay 服务；网页“状态”页顶部有“休眠”开关
+  - `PUT /api/feedback`：`{"volume_enabled":bool,"volume_brightness":0-100,"bar_hold_ms":300-10000,"status_enabled":bool,"status_brightness":0-100,"status_r":0-255,"status_g":0-255,"status_b":0-255,"status_index":0-11}`，字段可任选（音量键反馈与休眠/静音指示各自独立；单灯颜色按 PWM 值直通）
+  - `PUT /api/sleep`：`{"sleeping":bool}`，等同月亮键短按的休眠/唤醒：`true` 立即写入休眠标志并停止 AirPlay/NQPTP（播放中也可强制休眠），`false` 清除休眠标志、显示音量条并重启 AirPlay 服务；网页“系统”页顶部有“休眠”开关
+  - `PUT /api/system`：`{"night_start":"HH:MM","night_end":"HH:MM","night_off_minutes":0-1440,"mute_sleep_delay_seconds":0-120,"long_press_ms":300-5000,"airplay_name":"..."}`，字段可任选；时间/数值写入 `/data/etc/ringvol.conf` 并即时生效（夜间开始=结束则关闭夜间自动熄灯）；`airplay_name` 校验非空、≤63 字节且不含控制字符/引号/反斜杠，原子改写 `/data/etc/shairport-sync.conf` 的 `general.name`，未休眠时自动重启 AirPlay/NQPTP（约 2 秒中断），休眠中只保存待唤醒后生效
 - `webctl` 只通过 `run/ringvol.sock` 转发设置，不直接写 `/dev/leds_control`；ringvol 仍是唯一 LED 控制者和配置持久化写入者
 - 仅面向可信局域网：无登录/PIN 保护，不要将 80 端口映射到公网；不通过 HTTP 传输 Wi-Fi PSK（配网仍用 `dd-wifi`）
 - 查看访问日志：`adb shell 'tail -n 40 /data/opt/shairport/log/webctl.log'`；服务异常时看护脚本会在 30 秒内拉起
 
 **修改配置并重启**
 
-- 通过 O 键或网页修改灯光/反馈：自动写入 `/data/etc/lighting.conf` / `/data/etc/ringvol.conf`，无需重启
+- 通过 O 键或网页修改灯光、反馈与系统参数：自动写入 `/data/etc/lighting.conf` / `/data/etc/ringvol.conf`，无需重启；网页修改 AirPlay 名称写入 `/data/etc/shairport-sync.conf` 并自动重启 AirPlay/NQPTP
 - 手动编辑 `/data/etc/ringvol.conf` 或 `/data/etc/lighting.conf`：`adb push` 后重启设备最稳妥；也可向 ringvol 发 `SIGHUP` 重新加载（`kill -HUP "$(cat /data/opt/shairport/run/ringvol.pid)"`）
-- 修改 `/data/etc/shairport-sync.conf`：建议重启设备；重启只影响 AirPlay/服务配置
+- 手动修改 `/data/etc/shairport-sync.conf`：建议重启设备；重启只影响 AirPlay/服务配置（网页改 AirPlay 名称会自动重启服务，无需整机重启）
 - 通用重启：`adb.exe -s DDMINI2-000000 reboot`
-- 休眠/唤醒：按机身月亮键，或网页“状态”页顶部“休眠”开关（等价）；也可通过 USB 删除/创建 `/data/opt/shairport/run/sleeping` 不推荐手工模拟；灯光开关由 O 键或网页控制
+- 休眠/唤醒：按机身月亮键，或网页“系统”页顶部“休眠”开关（等价）；也可通过 USB 删除/创建 `/data/opt/shairport/run/sleeping` 不推荐手工模拟；灯光开关由 O 键或网页控制
 
 **调试 ringvol 灯光**
 

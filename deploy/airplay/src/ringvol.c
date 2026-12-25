@@ -164,7 +164,7 @@ static long o_down_ms = 0;
 static int o_down_tracking = 0;
 static int o_long_fired = 0;
 static long next_state_poll_ms = 0;
-static int pending_helper_action = 0; /* 1 = stop, 2 = start (web sleep toggle) */
+static int pending_helper_action = 0; /* 1 = stop, 2 = start, 3 = restart AirPlay */
 
 static void on_signal(int sig) {
     (void)sig;
@@ -1450,7 +1450,11 @@ static int status_json(char *buf, size_t sz) {
         "\"music\":[%d,%d,%d]},"
         "\"modes\":[\"nightlight\",\"breathe\",\"rainbow\",\"comet\",\"candle\",\"music\"]},"
         "\"feedback\":{\"volume\":{\"enabled\":%s,\"brightness\":%d,"
-        "\"bar_hold_ms\":%d},\"status\":{\"enabled\":%s,\"brightness\":%d}}}",
+        "\"bar_hold_ms\":%d},\"status\":{\"enabled\":%s,\"brightness\":%d,"
+        "\"r\":%d,\"g\":%d,\"b\":%d,\"index\":%d}},"
+        "\"system\":{\"night_start\":\"%02d:%02d\",\"night_end\":\"%02d:%02d\","
+        "\"night_off_minutes\":%d,\"mute_sleep_delay_seconds\":%d,"
+        "\"long_press_ms\":%d}}",
         read_level(),
         playing ? "true" : "false",
         muted ? "true" : "false",
@@ -1470,7 +1474,22 @@ static int status_json(char *buf, size_t sz) {
         cfg.volume_feedback_brightness,
         cfg.bar_hold_ms,
         cfg.status_feedback_enabled ? "true" : "false",
-        cfg.status_feedback_brightness);
+        cfg.status_feedback_brightness,
+        cfg.sleep_led_r, cfg.sleep_led_g, cfg.sleep_led_b, cfg.sleep_led_index,
+        cfg.night_start_min / 60, cfg.night_start_min % 60,
+        cfg.night_end_min / 60, cfg.night_end_min % 60,
+        cfg.night_off_minutes, cfg.mute_sleep_delay_seconds, cfg.long_press_ms);
+}
+
+static int parse_hhmm_strict(const char *s, int *out_min) {
+    int h, m;
+    char extra;
+    if (!s || sscanf(s, "%d:%d%c", &h, &m, &extra) != 2)
+        return -1;
+    if (h < 0 || h > 23 || m < 0 || m > 59)
+        return -1;
+    *out_min = h * 60 + m;
+    return 0;
 }
 
 static int apply_setting(const char *key, const char *val) {
@@ -1490,6 +1509,74 @@ static int apply_setting(const char *key, const char *val) {
             show_bar(read_level());
             pending_helper_action = 2;
         }
+        return 0;
+    }
+    if (!strcmp(key, "airplay_restart")) {
+        if (parse_int_strict(val, &v) != 0 || v != 1)
+            return -1;
+        if (sleeping)
+            return 0;
+        /* Restart AirPlay/NQPTP with the edited config; response is sent
+         * before the helper runs (see pending_helper_action in main loop). */
+        playing = 0;
+        sleep_grace_deadline = 0;
+        write_text_atomic(PLAYBACK_STATE_FILE, "stopped\n", 0);
+        bar_deadline = 0;
+        pending_helper_action = 3;
+        return 0;
+    }
+    if (!strcmp(key, "night_start") || !strcmp(key, "night_end")) {
+        int mins;
+        char vbuf[16];
+        if (parse_hhmm_strict(val, &mins) != 0)
+            return -1;
+        if (!strcmp(key, "night_start"))
+            cfg.night_start_min = mins;
+        else
+            cfg.night_end_min = mins;
+        snprintf(vbuf, sizeof(vbuf), "\"%02d:%02d\"", mins / 60, mins % 60);
+        config_update_file(RINGVOL_CONFIG_FILE, key, vbuf);
+        return 0;
+    }
+    if (!strcmp(key, "night_off_minutes")) {
+        if (parse_int_strict(val, &v) != 0 || v < 0 || v > 1440)
+            return -1;
+        cfg.night_off_minutes = v;
+        persist_feedback_int("night_off_minutes", v);
+        return 0;
+    }
+    if (!strcmp(key, "mute_sleep_delay_seconds")) {
+        if (parse_int_strict(val, &v) != 0 || v < 0 || v > 120)
+            return -1;
+        cfg.mute_sleep_delay_seconds = v;
+        persist_feedback_int("mute_sleep_delay_seconds", v);
+        return 0;
+    }
+    if (!strcmp(key, "long_press_ms")) {
+        if (parse_int_strict(val, &v) != 0 || v < 300 || v > 5000)
+            return -1;
+        cfg.long_press_ms = v;
+        persist_feedback_int("long_press_ms", v);
+        return 0;
+    }
+    if (!strcmp(key, "sleep_led_r") || !strcmp(key, "sleep_led_g") ||
+        !strcmp(key, "sleep_led_b")) {
+        if (parse_int_strict(val, &v) != 0 || v < 0 || v > 255)
+            return -1;
+        if (key[10] == 'r')
+            cfg.sleep_led_r = v;
+        else if (key[10] == 'g')
+            cfg.sleep_led_g = v;
+        else
+            cfg.sleep_led_b = v;
+        persist_feedback_int(key, v);
+        return 0;
+    }
+    if (!strcmp(key, "sleep_led_index")) {
+        if (parse_int_strict(val, &v) != 0 || v < 0 || v >= VOL_LEVELS)
+            return -1;
+        cfg.sleep_led_index = v;
+        persist_feedback_int("sleep_led_index", v);
         return 0;
     }
     if (!strcmp(key, "light_enabled")) {
@@ -1670,7 +1757,7 @@ static void control_accept(int lfd) {
         char buf[768];
         size_t total = 0;
         ssize_t r;
-        char resp[1024];
+        char resp[2048];
         size_t len;
 
         if (c < 0) {
@@ -1868,7 +1955,12 @@ int main(int argc, char **argv) {
         if (pending_helper_action) {
             int act = pending_helper_action;
             pending_helper_action = 0;
-            run_airplay_helper(act == 1 ? "stop" : "start");
+            if (act == 3) {
+                run_airplay_helper("stop");
+                run_airplay_helper("start");
+            } else {
+                run_airplay_helper(act == 1 ? "stop" : "start");
+            }
         }
 
         now = now_ms();

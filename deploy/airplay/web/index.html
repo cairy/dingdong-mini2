@@ -104,7 +104,7 @@
   .bottom-nav {
     position: fixed; left: 50%; bottom: 0; transform: translateX(-50%);
     width: 100%; max-width: 560px; z-index: 20;
-    display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px;
+    display: grid; grid-template-columns: repeat(4, 1fr); gap: 4px;
     padding: 6px 6px calc(6px + env(safe-area-inset-bottom));
     background: rgba(17,23,33,.94);
     border: 1px solid rgba(255,255,255,.1); border-bottom: 0;
@@ -211,6 +211,28 @@
   }
   .color-reset:active { background: rgba(255,255,255,.13); }
   .color-reset:focus-visible { outline: 2px solid var(--accent2); outline-offset: 2px; }
+  .field { display: flex; gap: 8px; align-items: center; margin-top: 6px; }
+  .input {
+    flex: 1; min-width: 0; color: var(--text); font: inherit; font-size: 13.5px;
+    background: rgba(255,255,255,.05); border: 1px solid var(--line);
+    border-radius: 10px; padding: 9px 10px;
+  }
+  .input:focus { border-color: rgba(99,179,255,.6); }
+  .btn {
+    appearance: none; cursor: pointer; border: 0; flex: 0 0 auto;
+    color: #1a1408; font: inherit; font-size: 12.8px; font-weight: 650;
+    padding: 10px 14px; border-radius: 10px;
+    background: linear-gradient(90deg, #d27b2c, #ffb454);
+  }
+  .btn:active { transform: scale(.98); }
+  .btn:disabled { opacity: .5; }
+  .time-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 14px; margin-bottom: 4px; }
+  .time-row label { display: inline-flex; align-items: center; gap: 6px; color: #cfd8e6; font-size: 12.8px; }
+  input[type=time] {
+    color-scheme: dark; color: var(--text); font: inherit; font-size: 13px;
+    background: rgba(255,255,255,.05); border: 1px solid var(--line);
+    border-radius: 9px; padding: 6px 8px; min-height: 34px;
+  }
 
   .sliders { margin-top: 6px; }
   .slider-row { padding: 5px 0 2px; }
@@ -292,6 +314,10 @@
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M11 5 6 9H3v6h3l5 4V5z"/><path d="M15.5 8.5a5 5 0 0 1 0 7"/><path d="M18.5 5.5a9 9 0 0 1 0 13"/></svg>
       <span>反馈</span>
     </button>
+    <button id="tab-system" class="nav-btn" type="button" role="tab" aria-selected="false" aria-controls="panel-system" data-tab="system" tabindex="-1">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M4.9 4.9l2.1 2.1M17 17l2.1 2.1M19.1 4.9L17 7M7 17l-2.1 2.1"/></svg>
+      <span>系统</span>
+    </button>
     <button id="tab-status" class="nav-btn" type="button" role="tab" aria-selected="false" aria-controls="panel-status" data-tab="status" tabindex="-1">
       <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 12h4l2.5-7 5 14 2.5-7h4"/></svg>
       <span>状态</span>
@@ -303,7 +329,7 @@
       <div class="card-head">
         <div>
           <h2>灯光</h2>
-          <div class="hint">O 键短按开关，长按 1.5 秒切换灯效</div>
+          <div class="hint">O 键短按开关，长按切换灯效（阈值见“系统”页）</div>
         </div>
         <label class="switch" title="灯光开关">
           <input id="lightEnabled" type="checkbox" aria-label="灯光开关">
@@ -405,12 +431,29 @@
           <div class="slider-head"><span>单灯亮度</span><span id="statusBrightnessVal" class="value">--%</span></div>
           <input id="statusBrightness" type="range" min="0" max="100" step="1" aria-label="休眠静音单灯亮度">
         </div>
+        <div class="slider-row">
+          <div class="slider-head"><span>单灯颜色 R</span><span id="statusRVal" class="value">--</span></div>
+          <input id="statusR" type="range" min="0" max="255" step="1" aria-label="单灯红色通道">
+        </div>
+        <div class="slider-row">
+          <div class="slider-head"><span>单灯颜色 G</span><span id="statusGVal" class="value">--</span></div>
+          <input id="statusG" type="range" min="0" max="255" step="1" aria-label="单灯绿色通道">
+        </div>
+        <div class="slider-row">
+          <div class="slider-head"><span>单灯颜色 B</span><span id="statusBVal" class="value">--</span></div>
+          <input id="statusB" type="range" min="0" max="255" step="1" aria-label="单灯蓝色通道">
+        </div>
+        <div class="slider-row">
+          <div class="slider-head"><span>单灯位置</span><span id="statusIndexVal" class="value">--</span></div>
+          <input id="statusIndex" type="range" min="0" max="11" step="1" aria-label="单灯位置">
+          <div class="slider-scale"><span>0</span><span>8 = 月亮键旁</span><span>11</span></div>
+        </div>
       </div>
-      <div class="note">与音量条亮度分开设置。休眠时夜间（22:00–07:00）超过 10 分钟仍会自动熄灭；关闭后月亮键功能照常。</div>
+      <div class="note">与音量条亮度分开设置。单灯颜色为 0–255 直通 PWM（默认 3/3/3 微光），位置 0–11（默认 8 即月亮键旁）。休眠时夜间时段超过设定分钟数会自动熄灭（见“系统”页）；关闭后月亮键功能照常。</div>
     </div>
   </section>
 
-  <section id="panel-status" class="panel" role="tabpanel" aria-labelledby="tab-status" hidden>
+  <section id="panel-system" class="panel" role="tabpanel" aria-labelledby="tab-system" hidden>
     <div class="card">
       <div class="card-head">
         <div>
@@ -427,6 +470,63 @@
     <div class="card">
       <div class="card-head">
         <div>
+          <h2>AirPlay 名称</h2>
+          <div class="hint">手机 / Mac 隔空播放列表里显示的名字</div>
+        </div>
+      </div>
+      <div class="field">
+        <input id="airplayName" class="input" type="text" maxlength="63" autocomplete="off" spellcheck="false" aria-label="AirPlay 名称">
+        <button id="airplayNameSave" class="btn" type="button">保存</button>
+      </div>
+      <div class="note">最长 63 字节，不能含换行、引号或反斜杠。保存后立即写入配置并重启 AirPlay/NQPTP（播放会中断约 2 秒）；休眠中仅保存，唤醒后生效。</div>
+    </div>
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2>夜间自动熄灯</h2>
+          <div class="hint">休眠 / 静音单灯在夜间时段休眠超过设定时间后熄灭</div>
+        </div>
+      </div>
+      <div class="time-row">
+        <label>开始 <input id="nightStart" type="time" aria-label="夜间开始时间"></label>
+        <label>结束 <input id="nightEnd" type="time" aria-label="夜间结束时间"></label>
+      </div>
+      <div class="sliders">
+        <div class="slider-row">
+          <div class="slider-head"><span>休眠后熄灭延时</span><span id="nightOffVal" class="value">--</span></div>
+          <input id="nightOff" type="range" min="0" max="720" step="5" aria-label="夜间休眠单灯熄灭延时">
+          <div class="slider-scale"><span>0 分（立即）</span><span>720 分</span></div>
+        </div>
+      </div>
+      <div class="note">时段可跨午夜（如 22:00–07:00），开始与结束相同则关闭夜间自动熄灯。时间在设备本地时区。</div>
+    </div>
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2>按键与静音自动休眠</h2>
+          <div class="hint">物理按键判定阈值及静音流结束后的休眠等待</div>
+        </div>
+      </div>
+      <div class="sliders">
+        <div class="slider-row">
+          <div class="slider-head"><span>长按判定时间</span><span id="longPressVal" class="value">--</span></div>
+          <input id="longPress" type="range" min="300" max="5000" step="100" aria-label="按键长按判定时间">
+          <div class="slider-scale"><span>0.3 秒</span><span>5.0 秒</span></div>
+        </div>
+        <div class="slider-row">
+          <div class="slider-head"><span>静音停播后自动休眠等待</span><span id="muteSleepDelayVal" class="value">--</span></div>
+          <input id="muteSleepDelay" type="range" min="0" max="120" step="1" aria-label="静音停播后自动休眠等待">
+          <div class="slider-scale"><span>0 秒</span><span>120 秒</span></div>
+        </div>
+      </div>
+      <div class="note">长按阈值用于月亮键（休眠/静音）与 O 键（切换灯效），过短容易误触长按；静音流结束后等待该时间仍无播放则自动休眠。</div>
+    </div>
+  </section>
+
+  <section id="panel-status" class="panel" role="tabpanel" aria-labelledby="tab-status" hidden>
+    <div class="card">
+      <div class="card-head">
+        <div>
           <h2>当前状态</h2>
           <div class="hint">每 2 秒自动刷新，无需手动重载</div>
         </div>
@@ -436,10 +536,12 @@
         <div class="stat"><dt>音量</dt><dd id="statVolume">--</dd></div>
         <div class="stat"><dt>灯光</dt><dd id="statLight">--</dd></div>
         <div class="stat"><dt>当前灯效</dt><dd id="statMode">--</dd></div>
+        <div class="stat"><dt>休眠</dt><dd id="statSleeping">--</dd></div>
+        <div class="stat"><dt>AirPlay 名称</dt><dd id="statAirplayName">--</dd></div>
         <div class="stat wide"><dt>音量键反馈</dt><dd id="statVolumeFeedback">--</dd></div>
         <div class="stat wide"><dt>休眠 / 静音指示</dt><dd id="statStatusFeedback">--</dd></div>
       </dl>
-      <div class="note">页面仅提供灯光、按键/状态反馈和运行状态，不包含 Wi-Fi 密码或系统设置。</div>
+      <div class="note">页面只包含灯光、按键/状态反馈与常用系统设置，Wi-Fi 与 SSH/root 等底层配置仍保留在设备配置文件。</div>
     </div>
   </section>
 
@@ -464,7 +566,7 @@
   };
   var RAINBOW_GRAD = "linear-gradient(135deg, #ff5d5d, #ffe05d, #5dff95, #5db8ff, #c36bff)";
   var MUSIC_GRAD = "linear-gradient(90deg, rgb(255,70,24), rgb(55,220,130), rgb(75,145,255))";
-  var TABS = ["light", "feedback", "status"];
+  var TABS = ["light", "feedback", "system", "status"];
   var $ = function (id) { return document.getElementById(id); };
   function paintRange(el) {
     var min = parseFloat(el.min) || 0, max = parseFloat(el.max) || 100;
@@ -598,6 +700,16 @@
     barHold: $("barHold"), barHoldVal: $("barHoldVal"),
     statusEnabled: $("statusEnabled"),
     statusBrightness: $("statusBrightness"), statusBrightnessVal: $("statusBrightnessVal"),
+    statusR: $("statusR"), statusRVal: $("statusRVal"),
+    statusG: $("statusG"), statusGVal: $("statusGVal"),
+    statusB: $("statusB"), statusBVal: $("statusBVal"),
+    statusIndex: $("statusIndex"), statusIndexVal: $("statusIndexVal"),
+    airplayName: $("airplayName"), airplayNameSave: $("airplayNameSave"),
+    nightStart: $("nightStart"), nightEnd: $("nightEnd"),
+    nightOff: $("nightOff"), nightOffVal: $("nightOffVal"),
+    longPress: $("longPress"), longPressVal: $("longPressVal"),
+    muteSleepDelay: $("muteSleepDelay"), muteSleepDelayVal: $("muteSleepDelayVal"),
+    statSleeping: $("statSleeping"), statAirplayName: $("statAirplayName"),
     statPlayback: $("statPlayback"), statVolume: $("statVolume"),
     statLight: $("statLight"), statMode: $("statMode"),
     statVolumeFeedback: $("statVolumeFeedback"), statStatusFeedback: $("statStatusFeedback")
@@ -613,6 +725,12 @@
 
   function fmtSeconds(ms) {
     return (ms / 1000).toFixed(1).replace(/\.0$/, "") + " 秒";
+  }
+  function fmtMinutes(min) {
+    return Number(min) + " 分钟";
+  }
+  function fmtMs(ms) {
+    return (Number(ms) / 1000).toFixed(1) + " 秒";
   }
 
   function setTab(name, updateHash) {
@@ -685,6 +803,11 @@
     var fb = s.feedback || {};
     var vol = fb.volume || { enabled: false, brightness: 0, bar_hold_ms: 2000 };
     var st = fb.status || { enabled: false, brightness: 0 };
+    if (st.r === undefined) st.r = 3;
+    if (st.g === undefined) st.g = 3;
+    if (st.b === undefined) st.b = 3;
+    if (st.index === undefined) st.index = 8;
+    var sys = s.system || { night_start: "22:00", night_end: "07:00", night_off_minutes: 10, mute_sleep_delay_seconds: 5, long_press_ms: 1500 };
 
     var playingText = s.sleeping ? "休眠" : (s.muted ? "静音" : (s.playing ? "播放中" : "待机"));
     var playOnly = !!light.only_when_playing;
@@ -709,8 +832,10 @@
       ? ("开 · 亮度 " + vol.brightness + "% · 停留 " + fmtSeconds(vol.bar_hold_ms))
       : "关";
     els.statStatusFeedback.textContent = st.enabled
-      ? ("开 · 亮度 " + st.brightness + "%")
+      ? ("开 · 亮度 " + st.brightness + "% · RGB " + st.r + "/" + st.g + "/" + st.b + " · 位置 " + st.index)
       : "关";
+    els.statSleeping.textContent = s.sleeping ? "休眠中" : "唤醒";
+    els.statAirplayName.textContent = s.airplay_name || "--";
 
     if (!syncControls) return;
     els.lightEnabled.checked = !!light.enabled;
@@ -728,6 +853,24 @@
     els.statusEnabled.checked = !!st.enabled;
     els.statusBrightness.value = st.brightness;
     els.statusBrightnessVal.textContent = st.brightness + "%";
+    els.statusR.value = st.r;
+    els.statusRVal.textContent = st.r;
+    els.statusG.value = st.g;
+    els.statusGVal.textContent = st.g;
+    els.statusB.value = st.b;
+    els.statusBVal.textContent = st.b;
+    els.statusIndex.value = st.index;
+    els.statusIndexVal.textContent = st.index + (st.index === 8 ? "（月亮键旁）" : "");
+    els.nightStart.value = sys.night_start;
+    els.nightEnd.value = sys.night_end;
+    els.nightOff.value = sys.night_off_minutes;
+    els.nightOffVal.textContent = fmtMinutes(sys.night_off_minutes);
+    els.longPress.value = sys.long_press_ms;
+    els.longPressVal.textContent = fmtMs(sys.long_press_ms);
+    els.muteSleepDelay.value = sys.mute_sleep_delay_seconds;
+    els.muteSleepDelayVal.textContent = sys.mute_sleep_delay_seconds + " 秒";
+    if (s.airplay_name !== undefined && document.activeElement !== els.airplayName)
+      els.airplayName.value = s.airplay_name || "";
     syncColorControls(light);
     paintRanges();
   }
@@ -816,6 +959,65 @@
   els.statusBrightness.addEventListener("change", function () {
     if (!pending) send("feedback", { status_brightness: Number(els.statusBrightness.value) });
   });
+  [["statusR", "statusRVal", "status_r"], ["statusG", "statusGVal", "status_g"],
+   ["statusB", "statusBVal", "status_b"]].forEach(function (row) {
+    var el = els[row[0]], val = els[row[1]];
+    el.addEventListener("input", function () { val.textContent = el.value; });
+    el.addEventListener("change", function () {
+      var body = {};
+      body[row[2]] = Number(el.value);
+      if (!pending) send("feedback", body);
+    });
+  });
+  els.statusIndex.addEventListener("input", function () {
+    var v = Number(els.statusIndex.value);
+    els.statusIndexVal.textContent = v + (v === 8 ? "（月亮键旁）" : "");
+  });
+  els.statusIndex.addEventListener("change", function () {
+    if (!pending) send("feedback", { status_index: Number(els.statusIndex.value) });
+  });
+
+  function saveAirplayName() {
+    var name = els.airplayName.value.trim();
+    if (!name) { showMsg("AirPlay 名称不能为空", false); return; }
+    if (new Blob([name]).size > 63) { showMsg("AirPlay 名称最长 63 字节", false); return; }
+    els.airplayNameSave.disabled = true;
+    Promise.resolve(send("system", { airplay_name: name }))
+      .then(function () { els.airplayName.blur(); })
+      .then(function () { els.airplayNameSave.disabled = false; },
+            function () { els.airplayNameSave.disabled = false; });
+  }
+  els.airplayNameSave.addEventListener("click", function () {
+    if (!pending) saveAirplayName();
+  });
+  els.airplayName.addEventListener("keydown", function (ev) {
+    if (ev.key === "Enter") { ev.preventDefault(); if (!pending) saveAirplayName(); }
+  });
+
+  els.nightStart.addEventListener("change", function () {
+    if (els.nightStart.value && !pending) send("system", { night_start: els.nightStart.value });
+  });
+  els.nightEnd.addEventListener("change", function () {
+    if (els.nightEnd.value && !pending) send("system", { night_end: els.nightEnd.value });
+  });
+  els.nightOff.addEventListener("input", function () {
+    els.nightOffVal.textContent = fmtMinutes(els.nightOff.value);
+  });
+  els.nightOff.addEventListener("change", function () {
+    if (!pending) send("system", { night_off_minutes: Number(els.nightOff.value) });
+  });
+  els.longPress.addEventListener("input", function () {
+    els.longPressVal.textContent = fmtMs(els.longPress.value);
+  });
+  els.longPress.addEventListener("change", function () {
+    if (!pending) send("system", { long_press_ms: Number(els.longPress.value) });
+  });
+  els.muteSleepDelay.addEventListener("input", function () {
+    els.muteSleepDelayVal.textContent = els.muteSleepDelay.value + " 秒";
+  });
+  els.muteSleepDelay.addEventListener("change", function () {
+    if (!pending) send("system", { mute_sleep_delay_seconds: Number(els.muteSleepDelay.value) });
+  });
 
   function readColorInputs() {
     return [Number(els.lightColorR.value), Number(els.lightColorG.value),
@@ -839,7 +1041,7 @@
 
   buildRing();
   buildModes();
-  if (location.hash === "#feedback" || location.hash === "#status") {
+  if (TABS.indexOf(location.hash.slice(1)) >= 0) {
     setTab(location.hash.slice(1), false);
   } else {
     setTab("light", false);

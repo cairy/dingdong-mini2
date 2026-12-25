@@ -31,6 +31,7 @@
 #define HTTP_PORT 80
 #define WEB_INDEX_PATH "/data/opt/shairport/share/web/index.html"
 #define RINGVOL_SOCKET "/data/opt/shairport/run/ringvol.sock"
+#define SHAIRPORT_CONF_PATH "/data/etc/shairport-sync.conf"
 #define REQ_BUF 16384
 #define MAX_BODY 4096
 #define RESP_BUF 2048
@@ -154,6 +155,240 @@ static int ringvol_set(const char *cmd, char *last, size_t lastsz) {
     return 0;
 }
 
+static int valid_hhmm(const char *s) {
+    int h, m;
+    if (!s || strlen(s) != 5 || s[2] != ':' ||
+        !isdigit((unsigned char)s[0]) || !isdigit((unsigned char)s[1]) ||
+        !isdigit((unsigned char)s[3]) || !isdigit((unsigned char)s[4]))
+        return 0;
+    h = (s[0] - '0') * 10 + (s[1] - '0');
+    m = (s[3] - '0') * 10 + (s[4] - '0');
+    return h >= 0 && h <= 23 && m >= 0 && m <= 59;
+}
+
+static int validate_airplay_name(const char *name, char *err, size_t errsz) {
+    size_t n = 0;
+    const unsigned char *p;
+    if (!name || !*name) {
+        snprintf(err, errsz, "name required");
+        return -1;
+    }
+    for (p = (const unsigned char *)name; *p; p++, n++) {
+        if (*p < 0x20 || *p == 0x7f || *p == '"' || *p == '\\') {
+            snprintf(err, errsz, "name contains unsupported character");
+            return -1;
+        }
+    }
+    if (n > 63) {
+        snprintf(err, errsz, "name too long (max 63 bytes)");
+        return -1;
+    }
+    return 0;
+}
+
+/* Read general.name from shairport-sync.conf (first uncommented name = "..."). */
+static int read_airplay_name(char *out, size_t outsz) {
+    FILE *f = fopen(SHAIRPORT_CONF_PATH, "r");
+    char line[512];
+    if (!f)
+        return -1;
+    while (fgets(line, sizeof(line), f)) {
+        char *p = line;
+        size_t n = 0;
+        while (*p == ' ' || *p == '\t')
+            p++;
+        if (strncmp(p, "name", 4) != 0)
+            continue;
+        p += 4;
+        if (*p != ' ' && *p != '\t')
+            continue;
+        while (*p == ' ' || *p == '\t')
+            p++;
+        if (*p != '=')
+            continue;
+        p++;
+        while (*p == ' ' || *p == '\t')
+            p++;
+        if (*p != '"')
+            continue;
+        p++;
+        while (*p && *p != '"' && *p != '\n' && *p != '\r' && n + 1 < outsz)
+            out[n++] = *p++;
+        if (*p == '"') {
+            out[n] = '\0';
+            fclose(f);
+            return 0;
+        }
+    }
+    fclose(f);
+    return -1;
+}
+
+static int set_airplay_name(const char *name, char *err, size_t errsz) {
+    FILE *f = fopen(SHAIRPORT_CONF_PATH, "rb");
+    long sz;
+    char *buf = NULL, *out = NULL;
+    size_t cap, used = 0;
+    int replaced = 0;
+    struct stat st;
+    mode_t mode = 0644;
+    char tmp[300];
+    FILE *of;
+    const char *p;
+
+    if (!f) {
+        snprintf(err, errsz, "open %s failed", SHAIRPORT_CONF_PATH);
+        return -1;
+    }
+    if (fstat(fileno(f), &st) == 0)
+        mode = st.st_mode & 0777;
+    if (fseek(f, 0, SEEK_END) != 0 || (sz = ftell(f)) <= 0 || sz > 65536) {
+        fclose(f);
+        snprintf(err, errsz, "invalid shairport config size");
+        return -1;
+    }
+    rewind(f);
+    buf = malloc((size_t)sz + 1);
+    if (!buf) {
+        fclose(f);
+        snprintf(err, errsz, "out of memory");
+        return -1;
+    }
+    if (fread(buf, 1, (size_t)sz, f) != (size_t)sz) {
+        fclose(f);
+        free(buf);
+        snprintf(err, errsz, "read shairport config failed");
+        return -1;
+    }
+    fclose(f);
+    buf[sz] = '\0';
+    cap = (size_t)sz + strlen(name) * 2 + 256;
+    out = malloc(cap);
+    if (!out) {
+        free(buf);
+        snprintf(err, errsz, "out of memory");
+        return -1;
+    }
+    p = buf;
+    while (*p) {
+        const char *nl = strchr(p, '\n');
+        size_t llen = nl ? (size_t)(nl - p) : strlen(p);
+        int is_name = 0;
+        if (!replaced) {
+            const char *q = p, *end = p + llen;
+            while (q < end && (*q == ' ' || *q == '\t'))
+                q++;
+            if (end - q >= 4 && strncmp(q, "name", 4) == 0) {
+                q += 4;
+                if (q < end && (*q == ' ' || *q == '\t')) {
+                    while (q < end && (*q == ' ' || *q == '\t'))
+                        q++;
+                    if (q < end && *q == '=')
+                        is_name = 1;
+                }
+            }
+        }
+        if (is_name) {
+            int w = snprintf(out + used, cap - used, "    name = \"%s\";\n", name);
+            if (w < 0 || used + (size_t)w >= cap) {
+                free(buf);
+                free(out);
+                snprintf(err, errsz, "config too large");
+                return -1;
+            }
+            used += (size_t)w;
+            replaced = 1;
+        } else {
+            if (used + llen + 2 >= cap) {
+                free(buf);
+                free(out);
+                snprintf(err, errsz, "config too large");
+                return -1;
+            }
+            memcpy(out + used, p, llen);
+            used += llen;
+            if (nl)
+                out[used++] = '\n';
+        }
+        if (!nl)
+            break;
+        p = nl + 1;
+    }
+    free(buf);
+    if (!replaced) {
+        free(out);
+        snprintf(err, errsz, "name line not found in shairport config");
+        return -1;
+    }
+    snprintf(tmp, sizeof(tmp), "%s.tmp.%d", SHAIRPORT_CONF_PATH, (int)getpid());
+    of = fopen(tmp, "wb");
+    if (!of) {
+        free(out);
+        snprintf(err, errsz, "cannot write shairport config");
+        return -1;
+    }
+    if (fwrite(out, 1, used, of) != used || fflush(of) != 0 || fclose(of) != 0) {
+        remove(tmp);
+        free(out);
+        snprintf(err, errsz, "write shairport config failed");
+        return -1;
+    }
+    chmod(tmp, mode);
+    if (rename(tmp, SHAIRPORT_CONF_PATH) != 0) {
+        remove(tmp);
+        free(out);
+        snprintf(err, errsz, "replace shairport config failed");
+        return -1;
+    }
+    free(out);
+    return 0;
+}
+
+static void json_escape_str(const char *in, char *out, size_t outsz) {
+    size_t j = 0;
+    const unsigned char *p;
+    for (p = (const unsigned char *)in; *p && j + 8 < outsz; p++) {
+        if (*p == '"' || *p == '\\') {
+            out[j++] = '\\';
+            out[j++] = (char)*p;
+        } else if (*p == '\n') {
+            out[j++] = '\\';
+            out[j++] = 'n';
+        } else if (*p == '\r') {
+            out[j++] = '\\';
+            out[j++] = 'r';
+        } else if (*p == '\t') {
+            out[j++] = '\\';
+            out[j++] = 't';
+        } else if (*p < 0x20 || *p == 0x7f) {
+            j += (size_t)snprintf(out + j, outsz - j, "\\u%04x", *p);
+        } else {
+            out[j++] = (char)*p;
+        }
+    }
+    out[j] = '\0';
+}
+
+/* Append ,"airplay_name":"<name>" to ringvol's status JSON object. */
+static int merge_status_with_name(const char *status_in, char *out, size_t outsz) {
+    char name[128], esc[512];
+    size_t len = strlen(status_in);
+    int n;
+    while (len > 0 && (status_in[len - 1] == '\n' || status_in[len - 1] == '\r' ||
+                       status_in[len - 1] == ' '))
+        len--;
+    if (len == 0 || status_in[len - 1] != '}')
+        return -1;
+    if (read_airplay_name(name, sizeof(name)) != 0)
+        name[0] = '\0';
+    json_escape_str(name, esc, sizeof(esc));
+    n = snprintf(out, outsz, "%.*s,\"airplay_name\":\"%s\"}",
+                 (int)(len - 1), status_in, esc);
+    if (n < 0 || (size_t)n >= outsz)
+        return -1;
+    return 0;
+}
+
 static int parse_int_strict(const char *s, int *out) {
     char *end = NULL;
     long v;
@@ -225,9 +460,9 @@ static int header_has_token(const char *start, size_t len, const char *token) {
 }
 
 static int handle_api_set(int fd, const char *which, const char *body) {
-    char raw[128];
+    char raw[256];
     char rr[16], rg[16], rb[16];
-    char cmds[8][128];
+    char cmds[16][128];
     int ncmd = 0;
     char last[RESP_BUF];
     int v;
@@ -315,7 +550,7 @@ static int handle_api_set(int fd, const char *which, const char *body) {
                 return 0;
             }
         }
-    } else {
+    } else if (!strcmp(which, "feedback")) {
         if (json_get(body, "volume_enabled", raw, sizeof(raw)) == 0) {
             if (!strcmp(raw, "true") || !strcmp(raw, "1"))
                 snprintf(cmds[ncmd++], 128, "SET volume_feedback_enabled 1");
@@ -357,6 +592,86 @@ static int handle_api_set(int fd, const char *which, const char *body) {
             }
             snprintf(cmds[ncmd++], 128, "SET status_feedback_brightness %d", v);
         }
+        if (json_get(body, "status_r", raw, sizeof(raw)) == 0) {
+            if (parse_int_strict(raw, &v) != 0 || v < 0 || v > 255) {
+                send_error(fd, 400, "Bad Request", "invalid status_r (0-255)");
+                return 0;
+            }
+            snprintf(cmds[ncmd++], 128, "SET sleep_led_r %d", v);
+        }
+        if (json_get(body, "status_g", raw, sizeof(raw)) == 0) {
+            if (parse_int_strict(raw, &v) != 0 || v < 0 || v > 255) {
+                send_error(fd, 400, "Bad Request", "invalid status_g (0-255)");
+                return 0;
+            }
+            snprintf(cmds[ncmd++], 128, "SET sleep_led_g %d", v);
+        }
+        if (json_get(body, "status_b", raw, sizeof(raw)) == 0) {
+            if (parse_int_strict(raw, &v) != 0 || v < 0 || v > 255) {
+                send_error(fd, 400, "Bad Request", "invalid status_b (0-255)");
+                return 0;
+            }
+            snprintf(cmds[ncmd++], 128, "SET sleep_led_b %d", v);
+        }
+        if (json_get(body, "status_index", raw, sizeof(raw)) == 0) {
+            if (parse_int_strict(raw, &v) != 0 || v < 0 || v > 11) {
+                send_error(fd, 400, "Bad Request", "invalid status_index (0-11)");
+                return 0;
+            }
+            snprintf(cmds[ncmd++], 128, "SET sleep_led_index %d", v);
+        }
+    } else if (!strcmp(which, "system")) {
+        if (json_get(body, "night_start", raw, sizeof(raw)) == 0) {
+            if (!valid_hhmm(raw)) {
+                send_error(fd, 400, "Bad Request", "invalid night_start (HH:MM)");
+                return 0;
+            }
+            snprintf(cmds[ncmd++], 128, "SET night_start %s", raw);
+        }
+        if (json_get(body, "night_end", raw, sizeof(raw)) == 0) {
+            if (!valid_hhmm(raw)) {
+                send_error(fd, 400, "Bad Request", "invalid night_end (HH:MM)");
+                return 0;
+            }
+            snprintf(cmds[ncmd++], 128, "SET night_end %s", raw);
+        }
+        if (json_get(body, "night_off_minutes", raw, sizeof(raw)) == 0) {
+            if (parse_int_strict(raw, &v) != 0 || v < 0 || v > 1440) {
+                send_error(fd, 400, "Bad Request", "invalid night_off_minutes (0-1440)");
+                return 0;
+            }
+            snprintf(cmds[ncmd++], 128, "SET night_off_minutes %d", v);
+        }
+        if (json_get(body, "mute_sleep_delay_seconds", raw, sizeof(raw)) == 0) {
+            if (parse_int_strict(raw, &v) != 0 || v < 0 || v > 120) {
+                send_error(fd, 400, "Bad Request", "invalid mute_sleep_delay_seconds (0-120)");
+                return 0;
+            }
+            snprintf(cmds[ncmd++], 128, "SET mute_sleep_delay_seconds %d", v);
+        }
+        if (json_get(body, "long_press_ms", raw, sizeof(raw)) == 0) {
+            if (parse_int_strict(raw, &v) != 0 || v < 300 || v > 5000) {
+                send_error(fd, 400, "Bad Request", "invalid long_press_ms (300-5000)");
+                return 0;
+            }
+            snprintf(cmds[ncmd++], 128, "SET long_press_ms %d", v);
+        }
+        if (json_get(body, "airplay_name", raw, sizeof(raw)) == 0) {
+            char oldname[128], err[96];
+            if (validate_airplay_name(raw, err, sizeof(err)) != 0) {
+                send_error(fd, 400, "Bad Request", err);
+                return 0;
+            }
+            if (read_airplay_name(oldname, sizeof(oldname)) != 0)
+                oldname[0] = '\0';
+            if (strcmp(oldname, raw) != 0) {
+                if (set_airplay_name(raw, err, sizeof(err)) != 0) {
+                    send_error(fd, 500, "Internal Server Error", err);
+                    return 0;
+                }
+                snprintf(cmds[ncmd++], 128, "SET airplay_restart 1");
+            }
+        }
     }
     if (ncmd == 0) {
         send_error(fd, 400, "Bad Request", "no valid settings in body");
@@ -371,7 +686,13 @@ static int handle_api_set(int fd, const char *which, const char *body) {
             return 0;
         }
     }
-    send_json(fd, 200, "OK", last);
+    {
+        char merged[RESP_BUF];
+        if (merge_status_with_name(last, merged, sizeof(merged)) == 0)
+            send_json(fd, 200, "OK", merged);
+        else
+            send_json(fd, 200, "OK", last);
+    }
     return 0;
 }
 
@@ -526,8 +847,13 @@ static void handle_client(int fd) {
         if (!strcmp(path, "/api/status")) {
             if (ringvol_request("STATUS", status, sizeof(status)) != 0)
                 send_error(fd, 503, "Service Unavailable", "ringvol unavailable");
-            else
-                send_json(fd, 200, "OK", status);
+            else {
+                char merged[RESP_BUF];
+                if (merge_status_with_name(status, merged, sizeof(merged)) == 0)
+                    send_json(fd, 200, "OK", merged);
+                else
+                    send_json(fd, 200, "OK", status);
+            }
             return;
         }
         send_error(fd, 404, "Not Found", "not found");
@@ -536,7 +862,7 @@ static void handle_client(int fd) {
 
     if (!strcmp(method, "PUT") || !strcmp(method, "POST")) {
         if (!strcmp(path, "/api/light") || !strcmp(path, "/api/feedback") ||
-            !strcmp(path, "/api/sleep")) {
+            !strcmp(path, "/api/sleep") || !strcmp(path, "/api/system")) {
             if (!is_json) {
                 send_error(fd, 415, "Unsupported Media Type",
                            "Content-Type must be application/json");
@@ -544,7 +870,8 @@ static void handle_client(int fd) {
             }
             handle_api_set(fd,
                            !strcmp(path, "/api/light") ? "light" :
-                           (!strcmp(path, "/api/feedback") ? "feedback" : "sleep"),
+                           (!strcmp(path, "/api/feedback") ? "feedback" :
+                            (!strcmp(path, "/api/sleep") ? "sleep" : "system")),
                            body);
             return;
         }
