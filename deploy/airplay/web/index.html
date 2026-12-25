@@ -259,6 +259,32 @@
   .slider-scale { display: flex; justify-content: space-between; margin: -5px 1px 0; color: var(--muted); font-size: 10.5px; }
   .note { margin: 9px 1px 0; color: var(--muted); font-size: 11.5px; line-height: 1.5; }
 
+  .state-now {
+    display: flex; align-items: center; gap: 11px;
+    padding: 11px 12px; border-radius: 12px;
+    background: rgba(255,255,255,.035); border: 1px solid var(--line);
+  }
+  .state-dot { width: 10px; height: 10px; border-radius: 50%; flex: 0 0 auto; background: #6f7b8f; }
+  .state-now.on { background: rgba(95,211,141,.08); border-color: rgba(95,211,141,.3); }
+  .state-now.on .state-dot { background: var(--ok); box-shadow: 0 0 8px rgba(95,211,141,.6); }
+  .state-now.mute { background: rgba(255,180,84,.07); border-color: rgba(255,180,84,.28); }
+  .state-now.mute .state-dot { background: var(--accent); box-shadow: 0 0 8px rgba(255,180,84,.5); }
+  .state-now.sleep .state-dot { background: #5f6b80; }
+  .state-title { font-size: 16px; font-weight: 650; line-height: 1.25; }
+  .state-hint { color: var(--muted); font-size: 11.5px; line-height: 1.4; margin-top: 2px; }
+
+  .info-list {
+    margin-top: 9px; border: 1px solid var(--line); border-radius: 12px;
+    background: rgba(255,255,255,.035); overflow: hidden;
+  }
+  .info-row {
+    display: flex; align-items: baseline; justify-content: space-between;
+    gap: 12px; padding: 9px 11px; font-size: 12.8px;
+  }
+  .info-row + .info-row { border-top: 1px solid rgba(255,255,255,.06); }
+  .info-row .k { color: var(--muted); font-size: 12px; flex: 0 0 auto; }
+  .info-row .v { color: #e2e9f4; text-align: right; overflow-wrap: anywhere; min-width: 0; }
+
   .stats { margin: 2px 0 0; display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; }
   .stat { background: rgba(255,255,255,.035); border: 1px solid var(--line); border-radius: 11px; padding: 9px 10px; min-width: 0; }
   .stat dt { color: var(--muted); font-size: 11px; margin-bottom: 2px; }
@@ -528,20 +554,34 @@
       <div class="card-head">
         <div>
           <h2>当前状态</h2>
-          <div class="hint">每 2 秒自动刷新，无需手动重载</div>
+          <div class="hint">每 2 秒自动刷新</div>
         </div>
       </div>
-      <dl class="stats">
-        <div class="stat"><dt>播放</dt><dd id="statPlayback">--</dd></div>
-        <div class="stat"><dt>音量</dt><dd id="statVolume">--</dd></div>
-        <div class="stat"><dt>灯光</dt><dd id="statLight">--</dd></div>
-        <div class="stat"><dt>当前灯效</dt><dd id="statMode">--</dd></div>
-        <div class="stat"><dt>休眠</dt><dd id="statSleeping">--</dd></div>
-        <div class="stat"><dt>AirPlay 名称</dt><dd id="statAirplayName">--</dd></div>
-        <div class="stat wide"><dt>音量键反馈</dt><dd id="statVolumeFeedback">--</dd></div>
-        <div class="stat wide"><dt>休眠 / 静音指示</dt><dd id="statStatusFeedback">--</dd></div>
-      </dl>
-      <div class="note">页面只包含灯光、按键/状态反馈与常用系统设置，Wi-Fi 与 SSH/root 等底层配置仍保留在设备配置文件。</div>
+      <div id="stateNow" class="state-now" aria-live="polite">
+        <span class="state-dot"></span>
+        <div>
+          <div id="statPrimary" class="state-title">--</div>
+          <div id="statPrimaryHint" class="state-hint">--</div>
+        </div>
+      </div>
+      <div class="info-list">
+        <div class="info-row"><span class="k">音量</span><span class="v" id="statVolume">--</span></div>
+        <div class="info-row"><span class="k">AirPlay 名称</span><span class="v" id="statAirplayName">--</span></div>
+        <div class="info-row"><span class="k">灯光</span><span class="v" id="statLight">--</span></div>
+      </div>
+    </div>
+    <div class="card">
+      <div class="card-head">
+        <div>
+          <h2>反馈指示</h2>
+          <div class="hint">音量条与休眠 / 静音单灯的当前设置</div>
+        </div>
+      </div>
+      <div class="info-list">
+        <div class="info-row"><span class="k">音量键反馈</span><span class="v" id="statVolumeFeedback">--</span></div>
+        <div class="info-row"><span class="k">休眠 / 静音单灯</span><span class="v" id="statStatusFeedback">--</span></div>
+      </div>
+      <div class="note">只读概览；调整请到「灯光」「反馈」「系统」页。Wi-Fi 与 SSH/root 等底层配置仍保留在设备配置文件。</div>
     </div>
   </section>
 
@@ -709,9 +749,10 @@
     nightOff: $("nightOff"), nightOffVal: $("nightOffVal"),
     longPress: $("longPress"), longPressVal: $("longPressVal"),
     muteSleepDelay: $("muteSleepDelay"), muteSleepDelayVal: $("muteSleepDelayVal"),
-    statSleeping: $("statSleeping"), statAirplayName: $("statAirplayName"),
-    statPlayback: $("statPlayback"), statVolume: $("statVolume"),
-    statLight: $("statLight"), statMode: $("statMode"),
+    stateNow: $("stateNow"), statPrimary: $("statPrimary"),
+    statPrimaryHint: $("statPrimaryHint"),
+    statAirplayName: $("statAirplayName"), statVolume: $("statVolume"),
+    statLight: $("statLight"),
     statVolumeFeedback: $("statVolumeFeedback"), statStatusFeedback: $("statStatusFeedback")
   };
   var tabButtons = Array.prototype.slice.call(document.querySelectorAll(".nav-btn"));
@@ -824,17 +865,38 @@
     els.ring.style.setProperty("--spd", String(100 / (Number(light.speed) || 100)));
     paintRing(light.mode, lightColorOf(light, light.mode));
 
-    els.statPlayback.textContent = playingText;
+    var stateCls = "", stateHint;
+    if (s.sleeping) {
+      stateCls = "sleep";
+      stateHint = "AirPlay 服务已停止，网页与按键仍可用；到「系统」页关闭休眠即可唤醒";
+    } else if (s.muted) {
+      stateCls = "mute";
+      stateHint = s.playing
+        ? "正在播放但已静音；按月亮键或任意音量键恢复声音"
+        : "已静音；按月亮键或任意音量键恢复声音";
+    } else if (s.playing) {
+      stateCls = "on";
+      stateHint = "AirPlay 正在播放手机推送的音频";
+    } else {
+      stateHint = "AirPlay 服务运行中，可从手机隔空播放推送音乐";
+    }
+    els.stateNow.className = "state-now" + (stateCls ? " " + stateCls : "");
+    els.statPrimary.textContent = s.sleeping ? "休眠中" : (s.muted ? "已静音" : (s.playing ? "播放中" : "待机"));
+    els.statPrimaryHint.textContent = stateHint;
     els.statVolume.textContent = s.volume + " / 12";
-    els.statLight.textContent = light.enabled ? (playOnly ? "开 · 仅播放" : "开") : "关";
-    els.statMode.textContent = MODE_NAMES[light.mode] || light.mode;
+    var lightDesc = "关";
+    if (light.enabled) {
+      lightDesc = (MODE_NAMES[light.mode] || light.mode) + " · 亮度 " + light.brightness + "%";
+      if (playOnly)
+        lightDesc += s.playing ? " · 仅播放时（播放中）" : " · 仅播放时（当前熄灭）";
+    }
+    els.statLight.textContent = lightDesc;
     els.statVolumeFeedback.textContent = vol.enabled
       ? ("开 · 亮度 " + vol.brightness + "% · 停留 " + fmtSeconds(vol.bar_hold_ms))
       : "关";
     els.statStatusFeedback.textContent = st.enabled
       ? ("开 · 亮度 " + st.brightness + "% · RGB " + st.r + "/" + st.g + "/" + st.b + " · 位置 " + st.index)
       : "关";
-    els.statSleeping.textContent = s.sleeping ? "休眠中" : "唤醒";
     els.statAirplayName.textContent = s.airplay_name || "--";
 
     if (!syncControls) return;
