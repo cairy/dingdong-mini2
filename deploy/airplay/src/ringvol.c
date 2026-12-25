@@ -826,7 +826,8 @@ static void render_light_packet(unsigned char *pkt, long now) {
          * sit high and tightly compressed for mastered music, so drive the
          * ring from beat transients relative to a slow per-band follower
          * with an adaptive range, blended into a whole-ring flash. Each arc
-         * also flares toward white on hits; quiet/stopped keeps a 6% base. */
+         * keeps its vivid base colour (same values as the web preview) and
+         * only changes brightness; quiet/stopped keeps a 6% base. */
         static float meter_fast[3];
         static float meter_slow[3];
         static float meter_range[3];
@@ -879,10 +880,10 @@ static void render_light_packet(unsigned char *pkt, long now) {
         for (b = 0; b < 3; b++) {
             float drive = energy[b] * 0.30f + hits[b] * 0.70f;
             float out;
-            int pct, hot, r, g, bl;
-            int base_r = meter_rgb[b][0] * col[0] / 255;
-            int base_g = meter_rgb[b][1] * col[1] / 255;
-            int base_b = meter_rgb[b][2] * col[2] / 255;
+            int pct;
+            int r = meter_rgb[b][0] * col[0] / 255;
+            int g = meter_rgb[b][1] * col[1] / 255;
+            int bl = meter_rgb[b][2] * col[2] / 255;
             if (drive > 1.0f)
                 drive = 1.0f;
             out = drive * 0.55f + flash * 0.45f;
@@ -891,10 +892,6 @@ static void render_light_packet(unsigned char *pkt, long now) {
             pct = brightness * (6 + (int)(94.0f * out + 0.5f)) / 100;
             if (brightness > 0 && pct < 1)
                 pct = 1;
-            hot = (int)(45.0f * out + 0.5f);
-            r = base_r + (255 - base_r) * hot / 100;
-            g = base_g + (255 - base_g) * hot / 100;
-            bl = base_b + (255 - base_b) * hot / 100;
             for (j = 0; j < 4; j++)
                 pkt_set_rgb(pkt, b * 4 + j, r, g, bl, pct);
         }
