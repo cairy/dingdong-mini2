@@ -164,6 +164,7 @@ static long o_down_ms = 0;
 static int o_down_tracking = 0;
 static int o_long_fired = 0;
 static long next_state_poll_ms = 0;
+static int pending_helper_action = 0; /* 1 = stop, 2 = start (web sleep toggle) */
 
 static void on_signal(int sig) {
     (void)sig;
@@ -1171,11 +1172,9 @@ static void run_airplay_helper(const char *action) {
     }
 }
 
-static void enter_sleep(void) {
+static void enter_sleep_state(void) {
     char buf[32];
 
-    if (sleeping)
-        return;
     sleeping = 1;
     sleep_start_epoch = time(NULL);
     snprintf(buf, sizeof(buf), "%ld\n", (long)sleep_start_epoch);
@@ -1190,6 +1189,12 @@ static void enter_sleep(void) {
     bar_deadline = 0;
     logmsg("enter sleep");
     flash_state_feedback();
+}
+
+static void enter_sleep(void) {
+    if (sleeping)
+        return;
+    enter_sleep_state();
     run_airplay_helper("stop");
 }
 
@@ -1471,6 +1476,22 @@ static int status_json(char *buf, size_t sz) {
 static int apply_setting(const char *key, const char *val) {
     int v;
 
+    if (!strcmp(key, "sleeping")) {
+        if (parse_int_strict(val, &v) != 0 || (v != 0 && v != 1))
+            return -1;
+        if (v && !sleeping) {
+            /* Flip state now so the reply already reports sleeping=true;
+             * starting/stopping AirPlay runs right after the reply is sent
+             * (the helper takes ~1 s, equal to webctl's socket timeout). */
+            enter_sleep_state();
+            pending_helper_action = 1;
+        } else if (!v && sleeping) {
+            wake_state_only();
+            show_bar(read_level());
+            pending_helper_action = 2;
+        }
+        return 0;
+    }
     if (!strcmp(key, "light_enabled")) {
         if (parse_int_strict(val, &v) != 0 || (v != 0 && v != 1))
             return -1;
@@ -1842,6 +1863,12 @@ int main(int argc, char **argv) {
             }
             if (control_fd >= 0 && (pfd[2].revents & POLLIN))
                 control_accept(control_fd);
+        }
+
+        if (pending_helper_action) {
+            int act = pending_helper_action;
+            pending_helper_action = 0;
+            run_airplay_helper(act == 1 ? "stop" : "start");
         }
 
         now = now_ms();

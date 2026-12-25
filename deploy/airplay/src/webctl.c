@@ -233,7 +233,18 @@ static int handle_api_set(int fd, const char *which, const char *body) {
     int v;
     int i;
 
-    if (!strcmp(which, "light")) {
+    if (!strcmp(which, "sleep")) {
+        if (json_get(body, "sleeping", raw, sizeof(raw)) == 0) {
+            if (!strcmp(raw, "true") || !strcmp(raw, "1"))
+                snprintf(cmds[ncmd++], 128, "SET sleeping 1");
+            else if (!strcmp(raw, "false") || !strcmp(raw, "0"))
+                snprintf(cmds[ncmd++], 128, "SET sleeping 0");
+            else {
+                send_error(fd, 400, "Bad Request", "invalid sleeping value");
+                return 0;
+            }
+        }
+    } else if (!strcmp(which, "light")) {
         if (json_get(body, "enabled", raw, sizeof(raw)) == 0) {
             if (!strcmp(raw, "true") || !strcmp(raw, "1"))
                 snprintf(cmds[ncmd++], 128, "SET light_enabled 1");
@@ -524,13 +535,16 @@ static void handle_client(int fd) {
     }
 
     if (!strcmp(method, "PUT") || !strcmp(method, "POST")) {
-        if (!strcmp(path, "/api/light") || !strcmp(path, "/api/feedback")) {
+        if (!strcmp(path, "/api/light") || !strcmp(path, "/api/feedback") ||
+            !strcmp(path, "/api/sleep")) {
             if (!is_json) {
                 send_error(fd, 415, "Unsupported Media Type",
                            "Content-Type must be application/json");
                 return;
             }
-            handle_api_set(fd, strcmp(path, "/api/light") == 0 ? "light" : "feedback",
+            handle_api_set(fd,
+                           !strcmp(path, "/api/light") ? "light" :
+                           (!strcmp(path, "/api/feedback") ? "feedback" : "sleep"),
                            body);
             return;
         }

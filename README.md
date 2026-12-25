@@ -360,6 +360,7 @@ adb shell 'cat /tmp/custom-boot.log'
   - `GET /api/status`：音量、播放/静音/休眠状态，以及 `light`（含 `colors.<mode>` 各灯效 RGB）、`feedback.volume`、`feedback.status` 当前设置
   - `PUT /api/light`：`{"enabled":bool,"only_when_playing":bool,"mode":"nightlight|breathe|rainbow|comet|candle|music","brightness":1-100,"speed":25-200,"color_r":0-255,"color_g":0-255,"color_b":0-255,"reset_color":bool}`，字段可任选；`only_when_playing` 写入 `light_only_when_playing`；三个颜色字段必须同时提供，作用于当前（或同一请求中先切换到的）灯效，并写入 `light_color_<mode>`；`reset_color:true` 把当前（或同一请求先切换到的）灯效恢复为内置默认颜色并持久化
   - `PUT /api/feedback`：`{"volume_enabled":bool,"volume_brightness":0-100,"bar_hold_ms":300-10000,"status_enabled":bool,"status_brightness":0-100}`，字段可任选（音量键反馈与休眠/静音指示各自独立）
+  - `PUT /api/sleep`：`{"sleeping":bool}`，等同月亮键短按的休眠/唤醒：`true` 立即写入休眠标志并停止 AirPlay/NQPTP（播放中也可强制休眠），`false` 清除休眠标志、显示音量条并重启 AirPlay 服务；网页“状态”页顶部有“休眠”开关
 - `webctl` 只通过 `run/ringvol.sock` 转发设置，不直接写 `/dev/leds_control`；ringvol 仍是唯一 LED 控制者和配置持久化写入者
 - 仅面向可信局域网：无登录/PIN 保护，不要将 80 端口映射到公网；不通过 HTTP 传输 Wi-Fi PSK（配网仍用 `dd-wifi`）
 - 查看访问日志：`adb shell 'tail -n 40 /data/opt/shairport/log/webctl.log'`；服务异常时看护脚本会在 30 秒内拉起
@@ -370,7 +371,7 @@ adb shell 'cat /tmp/custom-boot.log'
 - 手动编辑 `/data/etc/ringvol.conf` 或 `/data/etc/lighting.conf`：`adb push` 后重启设备最稳妥；也可向 ringvol 发 `SIGHUP` 重新加载（`kill -HUP "$(cat /data/opt/shairport/run/ringvol.pid)"`）
 - 修改 `/data/etc/shairport-sync.conf`：建议重启设备；重启只影响 AirPlay/服务配置
 - 通用重启：`adb.exe -s DDMINI2-000000 reboot`
-- 休眠/唤醒：按机身月亮键（也可通过 USB 删除/创建 `/data/opt/shairport/run/sleeping` 不推荐手工模拟）；灯光开关只按 O 键或网页控制
+- 休眠/唤醒：按机身月亮键，或网页“状态”页顶部“休眠”开关（等价）；也可通过 USB 删除/创建 `/data/opt/shairport/run/sleeping` 不推荐手工模拟；灯光开关由 O 键或网页控制
 
 **调试 ringvol 灯光**
 

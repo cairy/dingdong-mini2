@@ -414,6 +414,19 @@
     <div class="card">
       <div class="card-head">
         <div>
+          <h2>休眠</h2>
+          <div class="hint">等同于月亮键短按：休眠会停止 AirPlay 服务，网页与按键仍可用</div>
+        </div>
+        <label class="switch" title="休眠开关">
+          <input id="sleepEnabled" type="checkbox" aria-label="休眠开关">
+          <span class="track"></span>
+        </label>
+      </div>
+      <div class="note">开启后立即进入休眠并停止 AirPlay/NQPTP（播放中也会直接休眠），单灯按夜间规则显示；关闭会重新启动 AirPlay 服务并唤醒。</div>
+    </div>
+    <div class="card">
+      <div class="card-head">
+        <div>
           <h2>当前状态</h2>
           <div class="hint">每 2 秒自动刷新，无需手动重载</div>
         </div>
@@ -570,6 +583,7 @@
     msg: $("msg"), ring: $("ring"),
     pillPlayback: $("pillPlayback"), pillVolume: $("pillVolume"), pillLight: $("pillLight"),
     lightEnabled: $("lightEnabled"), lightPlayOnly: $("lightPlayOnly"), modes: $("modes"),
+    sleepEnabled: $("sleepEnabled"),
     lightBrightness: $("lightBrightness"), lightBrightnessVal: $("lightBrightnessVal"),
     lightSpeed: $("lightSpeed"), lightSpeedVal: $("lightSpeedVal"),
     lightColorPanel: $("lightColorPanel"), lightColorSwatch: $("lightColorSwatch"),
@@ -701,6 +715,7 @@
     if (!syncControls) return;
     els.lightEnabled.checked = !!light.enabled;
     els.lightPlayOnly.checked = playOnly;
+    els.sleepEnabled.checked = !!s.sleeping;
     els.lightBrightness.value = light.brightness;
     els.lightBrightnessVal.textContent = light.brightness + "%";
     els.lightSpeed.value = light.speed;
@@ -753,6 +768,9 @@
 
   els.lightEnabled.addEventListener("change", function () {
     if (!pending) send("light", { enabled: els.lightEnabled.checked });
+  });
+  els.sleepEnabled.addEventListener("change", function () {
+    if (!pending) send("sleep", { sleeping: els.sleepEnabled.checked });
   });
   els.lightPlayOnly.addEventListener("change", function () {
     if (!pending) send("light", { only_when_playing: els.lightPlayOnly.checked });
