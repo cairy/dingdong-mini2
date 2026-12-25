@@ -59,7 +59,7 @@
 
   .ring-wrap { flex: 0 0 86px; display: flex; justify-content: center; }
   .ring { position: relative; width: 84px; height: 84px; }
-  .ring svg { width: 100%; height: 100%; display: block; overflow: visible; }
+  .ring svg { width: 100%; height: 100%; display: block; overflow: visible; filter: brightness(var(--bri, 1)); transition: filter .25s; }
   .ring .seg {
     fill: none; stroke: #374356; stroke-width: 8.5; opacity: .55;
     transition: stroke .25s, opacity .25s;
@@ -88,10 +88,10 @@
   .ring.on.mode-candle .seg { animation: flicker calc(.75s * var(--spd, 1)) linear infinite; }
   .ring.on.mode-candle .seg:nth-child(2n) { animation-duration: calc(.55s * var(--spd, 1)); animation-delay: -.2s; }
   .ring.on.mode-candle .seg:nth-child(3n) { animation-duration: calc(.95s * var(--spd, 1)); animation-delay: -.4s; }
-  .ring.on.mode-music .seg { animation: pulse .85s ease-in-out infinite; }
+  .ring.on.mode-music .seg { animation: pulse calc(.85s * var(--spd, 1)) ease-in-out infinite; }
   .ring.on.mode-music:not(.playing) .seg { animation: none; opacity: .35; }
-  .ring.on.mode-music .seg:nth-child(n+5):nth-child(-n+8) { animation-delay: -.22s; }
-  .ring.on.mode-music .seg:nth-child(n+9) { animation-delay: -.44s; }
+  .ring.on.mode-music .seg:nth-child(n+5):nth-child(-n+8) { animation-delay: calc(-.22s * var(--spd, 1)); }
+  .ring.on.mode-music .seg:nth-child(n+9) { animation-delay: calc(-.44s * var(--spd, 1)); }
   @keyframes breathe { 0%,100% { opacity: .28; } 50% { opacity: 1; } }
   @keyframes rainbow-wave { 0%,100% { opacity: .32; } 50% { opacity: 1; } }
   @keyframes pulse { 0%,100% { opacity: .35; } 50% { opacity: 1; } }
@@ -520,8 +520,8 @@
       <div class="sliders">
         <div class="slider-row">
           <div class="slider-head"><span>休眠后熄灭延时</span><span id="nightOffVal" class="value">--</span></div>
-          <input id="nightOff" type="range" min="0" max="720" step="5" aria-label="夜间休眠单灯熄灭延时">
-          <div class="slider-scale"><span>0 分（立即）</span><span>720 分</span></div>
+          <input id="nightOff" type="range" min="0" max="1440" step="5" aria-label="夜间休眠单灯熄灭延时">
+          <div class="slider-scale"><span>0 分（立即）</span><span>1440 分（24 小时）</span></div>
         </div>
       </div>
       <div class="note">时段可跨午夜（如 22:00–07:00），开始与结束相同则关闭夜间自动熄灯。时间在设备本地时区。</div>
@@ -831,7 +831,6 @@
       b.innerHTML = '<span class="mode-name"><span class="swatch"></span>' + m.name +
         '</span><span class="mode-desc">' + m.desc + '</span>';
       b.addEventListener("click", function () {
-        if (pending) return;
         send("light", { mode: m.id, enabled: true });
       });
       els.modes.appendChild(b);
@@ -855,14 +854,18 @@
     var lightOn = !!light.enabled && (!playOnly || !!s.playing);
     var lightLabel = !light.enabled ? "关" : (playOnly ? (s.playing ? "开 · 播放中" : "待播放") : "开");
     var playingNow = !!(s.playing && !s.sleeping && !s.muted);
+    /* The device's music effect follows the pre-volume audio meter, so the
+     * ring animation keeps running while a muted stream is playing. */
+    var ringActive = !!(s.playing && !s.sleeping);
     els.pillPlayback.textContent = playingText;
     els.pillPlayback.className = "pill" + (playingNow ? " on" : "");
     els.pillVolume.textContent = "音量 " + s.volume + "/12";
     els.pillVolume.className = "pill on";
     els.pillLight.textContent = "灯光 " + lightLabel;
     els.pillLight.className = "pill" + (lightOn ? " on" : "");
-    els.ring.className = "ring" + (lightOn ? " on mode-" + light.mode : "") + (playingNow ? " playing" : "");
+    els.ring.className = "ring" + (lightOn ? " on mode-" + light.mode : "") + (ringActive ? " playing" : "");
     els.ring.style.setProperty("--spd", String(100 / (Number(light.speed) || 100)));
+    els.ring.style.setProperty("--bri", String(Math.max(0.08, (Number(light.brightness) || 0) / 100)));
     paintRing(light.mode, lightColorOf(light, light.mode));
 
     var stateCls = "", stateHint;
@@ -950,12 +953,15 @@
       });
   }
 
-  function send(which, body) {
+  var sendQueue = [];
+  function pumpSend() {
+    if (pending || !sendQueue.length) return;
+    var job = sendQueue.shift();
     pending = true;
-    return fetch("/api/" + which, {
+    fetch("/api/" + job.which, {
       method: "PUT",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify(body),
+      body: JSON.stringify(job.body),
       cache: "no-store"
     }).then(function (r) {
       return r.json().catch(function () { return {}; }).then(function (data) {
@@ -968,23 +974,33 @@
     }).catch(function (err) {
       showMsg("设置失败：" + (err && err.message ? err.message : "请重试"), false);
       refresh(true);
-    }).then(function () { pending = false; });
+    }).then(function () {
+      pending = false;
+      job.resolve();
+      pumpSend();
+    });
+  }
+  function send(which, body) {
+    return new Promise(function (resolve) {
+      sendQueue.push({ which: which, body: body, resolve: resolve });
+      pumpSend();
+    });
   }
 
   els.lightEnabled.addEventListener("change", function () {
-    if (!pending) send("light", { enabled: els.lightEnabled.checked });
+    send("light", { enabled: els.lightEnabled.checked });
   });
   els.sleepEnabled.addEventListener("change", function () {
-    if (!pending) send("sleep", { sleeping: els.sleepEnabled.checked });
+    send("sleep", { sleeping: els.sleepEnabled.checked });
   });
   els.lightPlayOnly.addEventListener("change", function () {
-    if (!pending) send("light", { only_when_playing: els.lightPlayOnly.checked });
+    send("light", { only_when_playing: els.lightPlayOnly.checked });
   });
   els.lightBrightness.addEventListener("input", function () {
     els.lightBrightnessVal.textContent = els.lightBrightness.value + "%";
   });
   els.lightBrightness.addEventListener("change", function () {
-    if (!pending) send("light", { brightness: Number(els.lightBrightness.value) });
+    send("light", { brightness: Number(els.lightBrightness.value) });
   });
   els.lightSpeed.addEventListener("input", function () {
     els.lightSpeedVal.textContent = fmtSpeed(els.lightSpeed.value);
@@ -993,33 +1009,33 @@
     el.addEventListener("input", function () { paintRange(el); });
   });
   els.lightSpeed.addEventListener("change", function () {
-    if (!pending) send("light", { speed: Number(els.lightSpeed.value) });
+    send("light", { speed: Number(els.lightSpeed.value) });
   });
 
   els.volumeEnabled.addEventListener("change", function () {
-    if (!pending) send("feedback", { volume_enabled: els.volumeEnabled.checked });
+    send("feedback", { volume_enabled: els.volumeEnabled.checked });
   });
   els.volumeBrightness.addEventListener("input", function () {
     els.volumeBrightnessVal.textContent = els.volumeBrightness.value + "%";
   });
   els.volumeBrightness.addEventListener("change", function () {
-    if (!pending) send("feedback", { volume_brightness: Number(els.volumeBrightness.value) });
+    send("feedback", { volume_brightness: Number(els.volumeBrightness.value) });
   });
   els.barHold.addEventListener("input", function () {
     els.barHoldVal.textContent = fmtSeconds(Number(els.barHold.value));
   });
   els.barHold.addEventListener("change", function () {
-    if (!pending) send("feedback", { bar_hold_ms: Number(els.barHold.value) });
+    send("feedback", { bar_hold_ms: Number(els.barHold.value) });
   });
 
   els.statusEnabled.addEventListener("change", function () {
-    if (!pending) send("feedback", { status_enabled: els.statusEnabled.checked });
+    send("feedback", { status_enabled: els.statusEnabled.checked });
   });
   els.statusBrightness.addEventListener("input", function () {
     els.statusBrightnessVal.textContent = els.statusBrightness.value + "%";
   });
   els.statusBrightness.addEventListener("change", function () {
-    if (!pending) send("feedback", { status_brightness: Number(els.statusBrightness.value) });
+    send("feedback", { status_brightness: Number(els.statusBrightness.value) });
   });
   [["statusR", "statusRVal", "status_r"], ["statusG", "statusGVal", "status_g"],
    ["statusB", "statusBVal", "status_b"]].forEach(function (row) {
@@ -1028,7 +1044,7 @@
     el.addEventListener("change", function () {
       var body = {};
       body[row[2]] = Number(el.value);
-      if (!pending) send("feedback", body);
+      send("feedback", body);
     });
   });
   els.statusIndex.addEventListener("input", function () {
@@ -1036,7 +1052,7 @@
     els.statusIndexVal.textContent = v + (v === 8 ? "（月亮键旁）" : "");
   });
   els.statusIndex.addEventListener("change", function () {
-    if (!pending) send("feedback", { status_index: Number(els.statusIndex.value) });
+    send("feedback", { status_index: Number(els.statusIndex.value) });
   });
 
   function saveAirplayName() {
@@ -1050,35 +1066,35 @@
             function () { els.airplayNameSave.disabled = false; });
   }
   els.airplayNameSave.addEventListener("click", function () {
-    if (!pending) saveAirplayName();
+    saveAirplayName();
   });
   els.airplayName.addEventListener("keydown", function (ev) {
-    if (ev.key === "Enter") { ev.preventDefault(); if (!pending) saveAirplayName(); }
+    if (ev.key === "Enter") { ev.preventDefault(); saveAirplayName(); }
   });
 
   els.nightStart.addEventListener("change", function () {
-    if (els.nightStart.value && !pending) send("system", { night_start: els.nightStart.value });
+    if (els.nightStart.value) send("system", { night_start: els.nightStart.value });
   });
   els.nightEnd.addEventListener("change", function () {
-    if (els.nightEnd.value && !pending) send("system", { night_end: els.nightEnd.value });
+    if (els.nightEnd.value) send("system", { night_end: els.nightEnd.value });
   });
   els.nightOff.addEventListener("input", function () {
     els.nightOffVal.textContent = fmtMinutes(els.nightOff.value);
   });
   els.nightOff.addEventListener("change", function () {
-    if (!pending) send("system", { night_off_minutes: Number(els.nightOff.value) });
+    send("system", { night_off_minutes: Number(els.nightOff.value) });
   });
   els.longPress.addEventListener("input", function () {
     els.longPressVal.textContent = fmtMs(els.longPress.value);
   });
   els.longPress.addEventListener("change", function () {
-    if (!pending) send("system", { long_press_ms: Number(els.longPress.value) });
+    send("system", { long_press_ms: Number(els.longPress.value) });
   });
   els.muteSleepDelay.addEventListener("input", function () {
     els.muteSleepDelayVal.textContent = els.muteSleepDelay.value + " 秒";
   });
   els.muteSleepDelay.addEventListener("change", function () {
-    if (!pending) send("system", { mute_sleep_delay_seconds: Number(els.muteSleepDelay.value) });
+    send("system", { mute_sleep_delay_seconds: Number(els.muteSleepDelay.value) });
   });
 
   function readColorInputs() {
@@ -1091,14 +1107,14 @@
     });
     el.addEventListener("change", function () {
       var c = readColorInputs();
-      if (!pending) send("light", { color_r: c[0], color_g: c[1], color_b: c[2] });
+      send("light", { color_r: c[0], color_g: c[1], color_b: c[2] });
     });
   });
   els.lightColorReset.addEventListener("click", function () {
     if (!currentLight) return;
     var mode = currentLight.mode;
     paintColorPreview(DEFAULT_COLORS[mode] || [255, 255, 255], mode);
-    if (!pending) send("light", { reset_color: true });
+    send("light", { reset_color: true });
   });
 
   buildRing();
@@ -1110,7 +1126,7 @@
   }
   refresh(true);
   setInterval(function () {
-    if (pending || document.hidden) return;
+    if (pending || sendQueue.length || document.hidden) return;
     var active = document.activeElement;
     var dragging = active && active.tagName === "INPUT" && active.type === "range";
     refresh(!dragging);

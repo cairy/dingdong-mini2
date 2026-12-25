@@ -23,6 +23,32 @@ if [ ! -x "$HERE/bin/shairport-sync" ]; then
     exit 1
 fi
 
+# Stop running services first: the old binaries live under $DEST, which is
+# about to be removed, and keeping them alive would leave the old version
+# running (and the watchdog would restart them mid-copy). The watchdog goes
+# first so it cannot respawn anything while installing.
+stop_pidfile() {
+    pidf="$1"
+    [ -f "$pidf" ] || return 0
+    pid=$(cat "$pidf" 2>/dev/null)
+    if [ -n "$pid" ]; then
+        kill "$pid" 2>/dev/null || true
+        n=0
+        while kill -0 "$pid" 2>/dev/null && [ "$n" -lt 3 ]; do
+            sleep 1
+            n=$((n + 1))
+        done
+        kill -9 "$pid" 2>/dev/null || true
+    fi
+    rm -f "$pidf"
+}
+if [ -d "$DEST/run" ]; then
+    for name in watchdog webctl ringvol shairport-sync nqptp; do
+        stop_pidfile "$DEST/run/$name.pid"
+    done
+    rm -f "$DEST/run/ringvol.sock"
+fi
+
 if [ "$HERE" != "$DEST" ]; then
     rm -rf "$DEST"
     mkdir -p /data/opt
@@ -32,12 +58,15 @@ fi
 mkdir -p "$DEST/log" "$DEST/run" /data/etc/boot.d
 chmod 755 "$DEST/bin/"* "$DEST/lib/"* "$DEST/install.sh" "$DEST/boot.d/"*.sh
 
+# Samples are available under $DEST/etc; drop stale .new copies left by
+# older installers.
+rm -f "$CONF.new" "$RVCONF.new" "$LIGHTCONF.new"
+
 if [ ! -f "$CONF" ]; then
     cp "$DEST/etc/shairport-sync.conf" "$CONF"
     chmod 644 "$CONF"
     echo "Installed config: $CONF"
 else
-    cp "$DEST/etc/shairport-sync.conf" "$CONF.new"
     if ! grep -q "ringvol hook" "$CONF"; then
         cat >> "$CONF" <<'RINGVOL_HOOKS'
 
@@ -52,7 +81,7 @@ sessioncontrol =
 RINGVOL_HOOKS
         echo "Updated $CONF with ringvol sessioncontrol hooks"
     else
-        echo "Kept existing $CONF (new sample saved as $CONF.new)"
+        echo "Kept existing $CONF"
     fi
 fi
 
@@ -61,8 +90,7 @@ if [ ! -f "$RVCONF" ]; then
     chmod 644 "$RVCONF"
     echo "Installed config: $RVCONF"
 else
-    cp "$DEST/etc/ringvol.conf" "$RVCONF.new"
-    echo "Kept existing $RVCONF (new sample saved as $RVCONF.new)"
+    echo "Kept existing $RVCONF"
 fi
 
 if [ ! -f "$LIGHTCONF" ]; then
@@ -70,8 +98,7 @@ if [ ! -f "$LIGHTCONF" ]; then
     chmod 644 "$LIGHTCONF"
     echo "Installed config: $LIGHTCONF"
 else
-    cp "$DEST/etc/lighting.conf" "$LIGHTCONF.new"
-    echo "Kept existing $LIGHTCONF (new sample saved as $LIGHTCONF.new)"
+    echo "Kept existing $LIGHTCONF"
 fi
 chmod 644 "$DEST/share/web/index.html" 2>/dev/null || true
 
@@ -82,8 +109,14 @@ for f in "$DEST/boot.d/"*.sh; do
 done
 sync
 
+# Bring the new binaries up immediately (normal boot branch: clears the
+# sleeping flag, initialises the codec, starts watchdogs and services).
+if [ -x "$HOOK" ]; then
+    /bin/sh "$HOOK" >/dev/null 2>&1 || true
+fi
+
 echo "Installed to $DEST"
-echo "Start now:   sh $HOOK"
+echo "Services restarted: sh $HOOK (log: $DEST/log/)"
 echo "Logs:        tail -f $DEST/log/shairport-sync.log"
 if [ -x "$DEST/bin/nqptp" ]; then
     echo "NQPTP log:   tail -f $DEST/log/nqptp.log"

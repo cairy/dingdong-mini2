@@ -771,9 +771,9 @@ static void render_light_packet(unsigned char *pkt, long now) {
         mode = 0;
     {
     const int *col = cfg.light_color[mode];
-    /* Unsigned 32-bit monotonic ms: keeps phase maths wrap-safe even when
-     * the 32-bit signed now_ms() crosses 2^31 after ~24.8 days of uptime. */
-    uint32_t u = (uint32_t)now;
+    /* aarch64 LP64: long is 64-bit, so now_ms() (CLOCK_MONOTONIC) does not
+     * wrap in any realistic uptime. Keep all phase maths in 64-bit. */
+    long long u = (long long)now;
     pkt_init(pkt);
 
     if (mode == 0) {
@@ -788,7 +788,7 @@ static void render_light_packet(unsigned char *pkt, long now) {
         int amp, pct;
         if (period < 400)
             period = 400;
-        phase = (long)(u % (uint32_t)period) * 1000 / period;
+        phase = (long)(u % period) * 1000 / period;
         tri = phase < 500 ? phase * 2 : (1000 - phase) * 2;
         amp = 4 + (int)((tri * tri * (3000 - 2 * tri)) / 5000000L);
         if (amp > 100)
@@ -805,7 +805,7 @@ static void render_light_packet(unsigned char *pkt, long now) {
          * instead of averaging away several spatial cycles. The wave moves
          * in the same direction as the hue pattern. Speed 100: hue 3.2 s
          * per revolution, brightness wave 1.2 s per circuit. */
-        long long t = (long long)u * cfg.light_speed / 100;
+        long long t = u * cfg.light_speed / 100;
         int base = (int)(((t % 3200) * 360) / 3200);
         for (i = 0; i < VOL_LEVELS; i++) {
             int r, g, b;
@@ -834,7 +834,7 @@ static void render_light_packet(unsigned char *pkt, long now) {
         long pos;
         if (period < 350)
             period = 350;
-        pos = (long)(u % (uint32_t)period) * 24 / period;
+        pos = (long)(u % period) * 24 / period;
         if (brightness > 0 && base_pct < 1)
             base_pct = 1;
         for (i = 0; i < VOL_LEVELS; i++) {
@@ -862,7 +862,7 @@ static void render_light_packet(unsigned char *pkt, long now) {
          * common flicker (fast components dominate so it reads as flame,
          * not slow breathing), plus a warm highlight wave circling the
          * ring and a little per-LED shimmer. Speed scales the flicker rate. */
-        long long t = (long long)u * cfg.light_speed / 100;
+        long long t = u * cfg.light_speed / 100;
         int common = 600
             + 170 * sinlike1000(t, 520) / 1000
             + 140 * sinlike1000(t + 300, 310) / 1000

@@ -135,18 +135,17 @@ MODE=airplay2 bash scripts/build-airplay.sh
    sh /tmp/dd-pkg/dingdong-airplay/install.sh && \
    rm -rf /tmp/dd-pkg /tmp/dingdong-airplay.tar.gz'
 
-# 3. 让新二进制生效（已运行中的旧进程不会自动替换，建议重启）
+# 3.（可选）install.sh 会停止旧进程并用新文件重新启动服务；需要整机重启时再执行
 ./vendor/platform-tools/adb.exe -s DDMINI2-000000 reboot
 ```
 
 `install.sh` 会：
 
-- 把 bundle 安装到 `/data/opt/shairport`
-- 把 `boot.d/*.sh` 复制到 `/data/etc/boot.d`
-- 已有 `/data/etc/shairport-sync.conf` 时保留原配置，仅检查并追加 ringvol 所需 `sessioncontrol` hook；新样例保存为 `.new`
-- 已有 `/data/etc/ringvol.conf` 时保留原配置，新样例保存为 `.new`
-- 已有 `/data/etc/lighting.conf` 时保留原配置，新样例保存为 `.new`
-- 安装完成后重启设备，设置页位于 `http://<音箱IP>/`
+- 安装前先停止 watchdog、webctl、ringvol、shairport-sync、nqptp（避免继续运行已删除的旧二进制）
+- 把 bundle 安装到 `/data/opt/shairport`，把 `boot.d/*.sh` 复制到 `/data/etc/boot.d`
+- 已有 `/data/etc/shairport-sync.conf` 时保留原配置，仅检查并追加 ringvol 所需 `sessioncontrol` hook
+- 已有 `/data/etc/ringvol.conf` / `lighting.conf` 时保留原配置；最新样例位于 `/data/opt/shairport/etc/`，不再生成 `.new` 副本（旧的 `.new` 会被清理）
+- 安装完成后立即以正常启动流程重启全部服务（清除休眠标志、初始化 codec、启动 AirPlay/NQPTP/ringvol/webctl 与看护），设置页位于 `http://<音箱IP>/`
 
 ---
 
@@ -203,7 +202,7 @@ MODE=airplay2 bash scripts/build-airplay.sh
 | :--- | :--- |
 | `/data/etc/baseline-version` | `2018-v2.0.0-minimal` |
 | `/data/etc/boot.d/` | 开机 hook（`10-time-sync.sh`、`90-airplay.sh`），由 `custom-boot.sh` 按文件名顺序执行 |
-| `/data/etc/shairport-sync.conf` | 当前生效的 Shairport Sync 配置；升级后新样例在 `.new` |
+| `/data/etc/shairport-sync.conf` | 当前生效的 Shairport Sync 配置；最新样例在 `/data/opt/shairport/etc/` |
 | `/data/etc/ringvol.conf` | 当前生效的按键/休眠/按键反馈配置 |
 | `/data/etc/lighting.conf` | 当前生效的 O 键灯光设置（开关、仅播放时点亮、灯效、亮度、速度、各灯效独立 RGB 颜色） |
 | `/data/etc/wpa_supplicant.conf` | 持久 Wi-Fi 配置（明文 PSK，权限 600） |
@@ -300,7 +299,7 @@ Shairport Sync 5.8.2 源码在构建时打补丁（见 `scripts/build-airplay.sh
     - `status_feedback_enabled` / `status_feedback_brightness`（0–100%）：静音/休眠单颗微光 LED 及状态切换确认
     - 关闭任一项后对应按键功能照常，只是不再显示对应灯光
   - 兼容旧配置：只有旧的 `feedback_enabled` / `feedback_brightness` 时，两者分别作为上述音量/状态开关和亮度的回退值；写入新键后以新键为准
-  - 单颗状态指示：灯环编号 `sleep_led_index`（当前 `8` = 月亮键旁边那颗，硬件实测）；RGB 当前 `3/3/3`（极暗）；休眠时在 `22:00–07:00` 夜间窗口超过 `night_off_minutes`（10 分钟）后熄灭。该夜间自动熄灯只作用于休眠单灯指示，不关闭人为打开的灯光
+  - 单颗状态指示：灯环编号 `sleep_led_index`（当前 `8` = 月亮键旁边那颗，硬件实测）；RGB 当前 `3/3/3`（极暗）；休眠时在夜间窗口内超过 `night_off_minutes` 后熄灭（默认 22:00–07:00、10 分钟，可在网页“系统”页调整；起止时间相同则关闭自动熄灯）。该夜间自动熄灯只作用于休眠单灯指示，不关闭人为打开的灯光
 - **同时发生时的显示优先级**
   1. 瞬时按键反馈：音量条、状态切换时约 1.5 秒的单灯确认
   2. 持久单灯状态指示：仅当灯光当前未点亮（关闭，或仅播放模式下未播放）且 `status_feedback_enabled` 开启时显示静音/休眠单灯（休眠遵循夜间自动熄灭）
@@ -355,7 +354,7 @@ adb shell 'cat /tmp/custom-boot.log'
 
 - 地址：`http://<音箱IP>/`（端口 80；设备休眠时页面和服务仍在线）
 - 页面提供灯光、按键/状态反馈、常用运行参数和运行状态；不包含 Wi-Fi、root 密码或系统重刷设置
-- 页面无外部 CDN 依赖，手机可直接打开；顶栏实时胶囊 + Tab 导航（灯光 / 反馈 / 系统 / 状态），一次只显示一屏。手机端 Tab 固定在底部便于拇指操作；`≥700px` 的桌面/平板自适应为顶部 Tab 栏、加宽页面并排显示反馈双卡。右上角灯环预览为 SVG 连续圆环（12 段首尾相接），与设备实体灯环一致并随当前灯效/颜色/速度/播放状态实时变化；灯光页“灯效颜色”折叠区用 R/G/B 三滑块分别调整当前灯效颜色并保存；反馈页“休眠/静音指示”卡片可调单灯亮度、RGB 颜色（0–255）与位置（0–11，默认 8 为月亮键旁）；系统页含休眠开关、AirPlay 名称、夜间自动熄灯时段/延时、长按判定阈值与静音自动休眠等待；状态页展示当前状态。支持 `#light`/`#feedback`/`#system`/`#status` 直接定位与键盘方向键切换；切换/滑块修改后立刻写入配置并生效（AirPlay 改名会重启服务约 2 秒）
+- 页面无外部 CDN 依赖，手机可直接打开；顶栏实时胶囊 + Tab 导航（灯光 / 反馈 / 系统 / 状态），一次只显示一屏。手机端 Tab 固定在底部便于拇指操作；`≥700px` 的桌面/平板自适应为顶部 Tab 栏、加宽页面并排显示反馈双卡。右上角灯环预览为 SVG 连续圆环（12 段首尾相接），与设备实体灯环一致并随当前灯效/颜色/亮度/速度/播放状态实时变化（静音播放时音乐律动仍按设备实际行为继续跳动）；灯光页“灯效颜色”折叠区用 R/G/B 三滑块分别调整当前灯效颜色并保存；反馈页“休眠/静音指示”卡片可调单灯亮度、RGB 颜色（0–255）与位置（0–11，默认 8 为月亮键旁）；系统页含休眠开关、AirPlay 名称、夜间自动熄灯时段/延时、长按判定阈值与静音自动休眠等待；状态页展示当前状态。支持 `#light`/`#feedback`/`#system`/`#status` 直接定位与键盘方向键切换；切换/滑块修改后立刻写入配置并生效（AirPlay 改名会重启服务约 2 秒）
 - API（请求体必须 `Content-Type: application/json`）：
   - `GET /api/status`：音量、播放/静音/休眠状态、`airplay_name`，以及 `light`（含 `colors.<mode>` 各灯效 RGB）、`feedback.volume`、`feedback.status`（含单灯 `r/g/b/index`）、`system`（`night_start`/`night_end`/`night_off_minutes`/`mute_sleep_delay_seconds`/`long_press_ms`）当前设置
   - `PUT /api/light`：`{"enabled":bool,"only_when_playing":bool,"mode":"nightlight|breathe|rainbow|comet|candle|music","brightness":1-100,"speed":25-200,"color_r":0-255,"color_g":0-255,"color_b":0-255,"reset_color":bool}`，字段可任选；`only_when_playing` 写入 `light_only_when_playing`；三个颜色字段必须同时提供，作用于当前（或同一请求中先切换到的）灯效，并写入 `light_color_<mode>`；`reset_color:true` 把当前（或同一请求先切换到的）灯效恢复为内置默认颜色并持久化
@@ -535,4 +534,4 @@ network={
 | key 登录 | `ssh -i ~/.ssh/dingdong_mini2_ed25519 root@<音箱IP>` |
 | 重启 | `adb.exe -s DDMINI2-000000 reboot` |
 | 手动校时 | `adb shell sh /data/etc/boot.d/10-time-sync.sh` |
-| 重新部署 AirPlay 包 | 推送 tar.gz → 解包运行 `install.sh` → 重启 |
+| 重新部署 AirPlay 包 | 推送 tar.gz → 解包运行 `install.sh`（会自动重启服务；需要时再整机重启） |
