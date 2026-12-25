@@ -704,13 +704,16 @@ static int handle_api_set(int fd, const char *which, const char *body) {
         }
     }
     if (ncmd == 0) {
-        if (name_seen &&
-            ringvol_request("STATUS", last, sizeof(last)) == 0) {
-            char merged[RESP_BUF];
-            if (merge_status_with_name(last, merged, sizeof(merged)) == 0)
-                send_json(fd, 200, "OK", merged);
-            else
-                send_json(fd, 200, "OK", last);
+        if (name_seen) {
+            if (ringvol_request("STATUS", last, sizeof(last)) == 0) {
+                char merged[RESP_BUF];
+                if (merge_status_with_name(last, merged, sizeof(merged)) == 0)
+                    send_json(fd, 200, "OK", merged);
+                else
+                    send_json(fd, 200, "OK", last);
+                return 0;
+            }
+            send_error(fd, 503, "Service Unavailable", "ringvol unavailable");
             return 0;
         }
         send_error(fd, 400, "Bad Request", "no valid settings in body");
