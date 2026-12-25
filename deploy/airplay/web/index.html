@@ -66,13 +66,14 @@
   }
   .ring.on .seg { opacity: .9; }
   .ring.on.mode-nightlight .seg { opacity: .75; }
-  .ring.on.mode-breathe svg { animation: breathe 3s ease-in-out infinite; }
-  .ring.on.mode-rainbow svg { animation: ring-spin 3.2s linear infinite; }
+  .ring.on.mode-breathe svg { animation: breathe calc(3s * var(--spd, 1)) ease-in-out infinite; }
+  .ring.on.mode-rainbow svg { animation: ring-spin calc(3.2s * var(--spd, 1)) linear infinite; }
   .ring.on.mode-rainbow .seg {
-    animation: rainbow-wave 1.2s ease-in-out infinite;
-    animation-delay: calc(var(--i) * -0.1s);
+    animation: rainbow-wave calc(1.2s * var(--spd, 1)) ease-in-out infinite;
+    animation-delay: calc(var(--i) * -0.1s * var(--spd, 1));
   }
-  .ring.on.mode-comet svg { animation: ring-spin 1.4s linear infinite; }
+  .ring.on.mode-comet svg { animation: ring-spin calc(1.6s * var(--spd, 1)) linear infinite; }
+  .ring.playing.on.mode-comet svg { animation-duration: calc(1.1s * var(--spd, 1)); }
   .ring.on.mode-comet .seg { opacity: .16; }
   .ring.on.mode-comet .seg:nth-child(1) { opacity: 1; }
   .ring.on.mode-comet .seg:nth-child(2) { opacity: 1; }
@@ -83,11 +84,12 @@
   .ring.on.mode-comet .seg:nth-child(7) { opacity: .44; }
   .ring.on.mode-comet .seg:nth-child(8) { opacity: .32; }
   .ring.on.mode-comet .seg:nth-child(9) { opacity: .24; }
-  .ring.on.mode-candle svg { animation: breathe 1.4s ease-in-out infinite; }
-  .ring.on.mode-candle .seg { animation: flicker .75s linear infinite; }
-  .ring.on.mode-candle .seg:nth-child(2n) { animation-duration: .55s; animation-delay: -.2s; }
-  .ring.on.mode-candle .seg:nth-child(3n) { animation-duration: .95s; animation-delay: -.4s; }
+  .ring.on.mode-candle svg { animation: breathe calc(1.4s * var(--spd, 1)) ease-in-out infinite; }
+  .ring.on.mode-candle .seg { animation: flicker calc(.75s * var(--spd, 1)) linear infinite; }
+  .ring.on.mode-candle .seg:nth-child(2n) { animation-duration: calc(.55s * var(--spd, 1)); animation-delay: -.2s; }
+  .ring.on.mode-candle .seg:nth-child(3n) { animation-duration: calc(.95s * var(--spd, 1)); animation-delay: -.4s; }
   .ring.on.mode-music .seg { animation: pulse .85s ease-in-out infinite; }
+  .ring.on.mode-music:not(.playing) .seg { animation: none; opacity: .35; }
   .ring.on.mode-music .seg:nth-child(n+5):nth-child(-n+8) { animation-delay: -.22s; }
   .ring.on.mode-music .seg:nth-child(n+9) { animation-delay: -.44s; }
   @keyframes breathe { 0%,100% { opacity: .28; } 50% { opacity: 1; } }
@@ -674,13 +676,15 @@
     var playOnly = !!light.only_when_playing;
     var lightOn = !!light.enabled && (!playOnly || !!s.playing);
     var lightLabel = !light.enabled ? "关" : (playOnly ? (s.playing ? "开 · 播放中" : "待播放") : "开");
+    var playingNow = !!(s.playing && !s.sleeping && !s.muted);
     els.pillPlayback.textContent = playingText;
-    els.pillPlayback.className = "pill" + (s.playing && !s.sleeping && !s.muted ? " on" : "");
+    els.pillPlayback.className = "pill" + (playingNow ? " on" : "");
     els.pillVolume.textContent = "音量 " + s.volume + "/12";
     els.pillVolume.className = "pill on";
     els.pillLight.textContent = "灯光 " + lightLabel;
     els.pillLight.className = "pill" + (lightOn ? " on" : "");
-    els.ring.className = "ring" + (lightOn ? " on mode-" + light.mode : "");
+    els.ring.className = "ring" + (lightOn ? " on mode-" + light.mode : "") + (playingNow ? " playing" : "");
+    els.ring.style.setProperty("--spd", String(100 / (Number(light.speed) || 100)));
     paintRing(light.mode, lightColorOf(light, light.mode));
 
     els.statPlayback.textContent = playingText;

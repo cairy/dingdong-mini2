@@ -750,9 +750,9 @@ static void read_audio_meter(float out[3]) {
 
 /* Cheap smooth bipolar wave (-1000..1000) for ring-coherent animations.
  * No libm dependency: a rounded parabola gives a sine-like shape. */
-static int sinlike1000(long phase, long period) {
-    long p = phase % period;
-    long x;
+static int sinlike1000(long long phase, long long period) {
+    long long p = phase % period;
+    long long x;
     int v;
     if (p < 0)
         p += period;
@@ -770,6 +770,9 @@ static void render_light_packet(unsigned char *pkt, long now) {
         mode = 0;
     {
     const int *col = cfg.light_color[mode];
+    /* Unsigned 32-bit monotonic ms: keeps phase maths wrap-safe even when
+     * the 32-bit signed now_ms() crosses 2^31 after ~24.8 days of uptime. */
+    uint32_t u = (uint32_t)now;
     pkt_init(pkt);
 
     if (mode == 0) {
@@ -784,7 +787,7 @@ static void render_light_packet(unsigned char *pkt, long now) {
         int amp, pct;
         if (period < 400)
             period = 400;
-        phase = (now % period) * 1000 / period;
+        phase = (long)(u % (uint32_t)period) * 1000 / period;
         tri = phase < 500 ? phase * 2 : (1000 - phase) * 2;
         amp = 4 + (int)((tri * tri * (3000 - 2 * tri)) / 5000000L);
         if (amp > 100)
@@ -801,11 +804,11 @@ static void render_light_packet(unsigned char *pkt, long now) {
          * instead of averaging away several spatial cycles. The wave moves
          * in the same direction as the hue pattern. Speed 100: hue 3.2 s
          * per revolution, brightness wave 1.2 s per circuit. */
-        long t = now * (long)cfg.light_speed / 100;
-        int base = (int)((t % 3200) * 360 / 3200);
+        long long t = (long long)u * cfg.light_speed / 100;
+        int base = (int)(((t % 3200) * 360) / 3200);
         for (i = 0; i < VOL_LEVELS; i++) {
             int r, g, b;
-            int wave = sinlike1000(t + (long)i * 100, 1200); /* -1000..1000 */
+            int wave = sinlike1000(t + (long long)i * 100, 1200); /* -1000..1000 */
             int pct = brightness * (8 + 92 * (wave + 1000) / 2000) / 100;
             if (pct < 1)
                 pct = 1;
@@ -830,7 +833,7 @@ static void render_light_packet(unsigned char *pkt, long now) {
         long pos;
         if (period < 350)
             period = 350;
-        pos = (now % period) * 24 / period;
+        pos = (long)(u % (uint32_t)period) * 24 / period;
         if (brightness > 0 && base_pct < 1)
             base_pct = 1;
         for (i = 0; i < VOL_LEVELS; i++) {
@@ -858,7 +861,7 @@ static void render_light_packet(unsigned char *pkt, long now) {
          * common flicker (fast components dominate so it reads as flame,
          * not slow breathing), plus a warm highlight wave circling the
          * ring and a little per-LED shimmer. Speed scales the flicker rate. */
-        long t = now * (long)cfg.light_speed / 100;
+        long long t = (long long)u * cfg.light_speed / 100;
         int common = 600
             + 170 * sinlike1000(t, 520) / 1000
             + 140 * sinlike1000(t + 300, 310) / 1000
@@ -866,9 +869,9 @@ static void render_light_packet(unsigned char *pkt, long now) {
             + 100 * sinlike1000(t + 150, 1100) / 1000;
 
         for (i = 0; i < VOL_LEVELS; i++) {
-            int wave = 210 * sinlike1000(t - (long)i * 100, 1200) / 1000
-                     + 70 * sinlike1000(t - (long)i * 50, 600) / 1000;
-            int shimmer = 45 * sinlike1000(t + (long)i * 137, 260) / 1000;
+            int wave = 210 * sinlike1000(t - (long long)i * 100, 1200) / 1000
+                     + 70 * sinlike1000(t - (long long)i * 50, 600) / 1000;
+            int shimmer = 45 * sinlike1000(t + (long long)i * 137, 260) / 1000;
             int level = common + wave + shimmer;
             int pct;
             if (level < 12)
