@@ -743,16 +743,17 @@ static void render_light_packet(unsigned char *pkt, long now) {
             pkt_set_rgb(pkt, i, col[0], col[1], col[2], pct);
     } else if (mode == 2) {
         /* rainbow: rotating HSV hue wheel + one smooth brightness wave
-         * travelling around the ring (15%..100%). Phase advances 1/12 cycle
+         * travelling around the ring (8%..100%). Phase advances 1/12 cycle
          * per LED so optical bleed between LEDs keeps the wave visible
-         * instead of averaging away several spatial cycles. Hue makes one
-         * revolution per 4 s at speed=100. */
+         * instead of averaging away several spatial cycles. The wave moves
+         * in the same direction as the hue pattern. Speed 100: hue 3.2 s
+         * per revolution, brightness wave 1.2 s per circuit. */
         long t = now * (long)cfg.light_speed / 100;
-        int base = (int)((t % 4000) * 360 / 4000);
+        int base = (int)((t % 3200) * 360 / 3200);
         for (i = 0; i < VOL_LEVELS; i++) {
             int r, g, b;
-            int wave = sinlike1000(t - (long)i * 133, 1600); /* -1000..1000 */
-            int pct = brightness * (15 + 85 * (wave + 1000) / 2000) / 100;
+            int wave = sinlike1000(t + (long)i * 100, 1200); /* -1000..1000 */
+            int pct = brightness * (8 + 92 * (wave + 1000) / 2000) / 100;
             if (pct < 1)
                 pct = 1;
             hsv_to_rgb((base + i * 30) % 360, 100, 100, &r, &g, &b);
@@ -795,25 +796,27 @@ static void render_light_packet(unsigned char *pkt, long now) {
             }
         }
     } else if (mode == 4) {
-        /* candle: coherent warm flicker tuned for an unisolated LED ring.
-         * Adjacent LEDs bleed into each other, so independent per-LED
-         * randomness averages out; drive a shared brightness swell plus a
-         * slow wave travelling around the ring, with only a small per-LED
-         * shimmer on top. Speed scales the flicker rate. */
+        /* candle: flame-like flicker tuned for an unisolated LED ring.
+         * Adjacent LEDs bleed into each other, so the large swings are
+         * shared across the whole ring: an irregular multi-frequency
+         * common flicker (fast components dominate so it reads as flame,
+         * not slow breathing), plus a warm highlight wave circling the
+         * ring and a little per-LED shimmer. Speed scales the flicker rate. */
         long t = now * (long)cfg.light_speed / 100;
-        int common = 560
-            + 250 * sinlike1000(t, 1500) / 1000
-            + 110 * sinlike1000(t + 500, 560) / 1000
-            + 60 * sinlike1000(t + 900, 230) / 1000;
+        int common = 600
+            + 170 * sinlike1000(t, 520) / 1000
+            + 140 * sinlike1000(t + 300, 310) / 1000
+            + 90 * sinlike1000(t + 700, 170) / 1000
+            + 100 * sinlike1000(t + 150, 1100) / 1000;
 
         for (i = 0; i < VOL_LEVELS; i++) {
-            int wave = 150 * sinlike1000(t - (long)i * 180, 1800) / 1000
-                     + 70 * sinlike1000(t - (long)i * 85, 900) / 1000;
-            int shimmer = 35 * sinlike1000(t + (long)i * 137, 330) / 1000;
+            int wave = 210 * sinlike1000(t - (long)i * 100, 1200) / 1000
+                     + 70 * sinlike1000(t - (long)i * 50, 600) / 1000;
+            int shimmer = 45 * sinlike1000(t + (long)i * 137, 260) / 1000;
             int level = common + wave + shimmer;
             int pct;
-            if (level < 8)
-                level = 8;
+            if (level < 12)
+                level = 12;
             if (level > 1000)
                 level = 1000;
             pct = brightness * level / 1000;
