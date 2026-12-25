@@ -742,15 +742,17 @@ static void render_light_packet(unsigned char *pkt, long now) {
         for (i = 0; i < VOL_LEVELS; i++)
             pkt_set_rgb(pkt, i, col[0], col[1], col[2], pct);
     } else if (mode == 2) {
-        /* rainbow: rotating HSV wheel with a traveling brightness wave,
-         * 4 s per revolution at speed=100 (30%..100% per LED) */
+        /* rainbow: rotating HSV hue wheel + one smooth brightness wave
+         * travelling around the ring (15%..100%). Phase advances 1/12 cycle
+         * per LED so optical bleed between LEDs keeps the wave visible
+         * instead of averaging away several spatial cycles. Hue makes one
+         * revolution per 4 s at speed=100. */
         long t = now * (long)cfg.light_speed / 100;
         int base = (int)((t % 4000) * 360 / 4000);
         for (i = 0; i < VOL_LEVELS; i++) {
             int r, g, b;
-            long ph = (t + i * 300L) % 1000;
-            int wave = (int)(ph < 500 ? ph * 2 : (1000 - ph) * 2);
-            int pct = brightness * (30 + wave * 70 / 1000) / 100;
+            int wave = sinlike1000(t - (long)i * 133, 1600); /* -1000..1000 */
+            int pct = brightness * (15 + 85 * (wave + 1000) / 2000) / 100;
             if (pct < 1)
                 pct = 1;
             hsv_to_rgb((base + i * 30) % 360, 100, 100, &r, &g, &b);
@@ -759,11 +761,15 @@ static void render_light_packet(unsigned char *pkt, long now) {
                         b * col[2] / 255, pct);
         }
     } else if (mode == 3) {
-        /* comet: dark full-ring base + bright warm comet, faster while
-         * playing; faster sweep and lower base for stronger contrast */
+        /* comet: dim base ring + a wide comet arc that survives optical
+         * bleed: ~2.5-LED bright head followed by a smooth ~5-LED tail
+         * (profile in half-LED steps, d=-2..13), rotating faster while
+         * playing. Speed 100: 1.6 s/turn idle, 1.1 s/turn playing. */
         long period = (playing ? 1100 : 1600) * 100 / cfg.light_speed;
-        static const int tail[5] = { 100, 72, 46, 26, 12 };
-        int base_pct = brightness * 7 / 100;
+        static const int comet_lvl[16] = {
+            30, 65, 100, 100, 98, 90, 80, 70, 60, 51, 42, 34, 27, 20, 14, 9
+        };
+        int base_pct = brightness * 5 / 100;
         int hr = col[0] + (255 - col[0]) * 40 / 100;
         int hg = col[1] + (255 - col[1]) * 40 / 100;
         int hb = col[2] + (255 - col[2]) * 40 / 100;
@@ -774,14 +780,14 @@ static void render_light_packet(unsigned char *pkt, long now) {
         if (brightness > 0 && base_pct < 1)
             base_pct = 1;
         for (i = 0; i < VOL_LEVELS; i++) {
-            int d = i * 2 - (int)pos;
-            int ad;
-            if (d < 0)
-                d = -d;
-            ad = d > 12 ? 24 - d : d;
-            if (ad < 5) {
-                int pct = brightness * tail[ad] / 100;
-                if (pct < 1)
+            int d = (int)pos - i * 2;
+            while (d < -12)
+                d += 24;
+            while (d > 13)
+                d -= 24;
+            if (d >= -2 && d <= 13) {
+                int pct = brightness * comet_lvl[d + 2] / 100;
+                if (brightness > 0 && pct < 1)
                     pct = 1;
                 pkt_set_rgb(pkt, i, hr, hg, hb, pct);
             } else {

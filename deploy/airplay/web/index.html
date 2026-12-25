@@ -68,14 +68,21 @@
   .ring.on.mode-nightlight .seg { opacity: .75; }
   .ring.on.mode-breathe svg { animation: breathe 4s ease-in-out infinite; }
   .ring.on.mode-rainbow svg { animation: ring-spin 4s linear infinite; }
-  .ring.on.mode-rainbow .seg { animation: pulse 2.4s ease-in-out infinite; }
+  .ring.on.mode-rainbow .seg {
+    animation: pulse 2.4s ease-in-out infinite;
+    animation-delay: calc(var(--i) * -0.2s);
+  }
   .ring.on.mode-comet svg { animation: ring-spin 2.6s linear infinite; }
-  .ring.on.mode-comet .seg { opacity: .22; }
+  .ring.on.mode-comet .seg { opacity: .16; }
   .ring.on.mode-comet .seg:nth-child(1) { opacity: 1; }
-  .ring.on.mode-comet .seg:nth-child(2) { opacity: .8; }
-  .ring.on.mode-comet .seg:nth-child(3) { opacity: .55; }
-  .ring.on.mode-comet .seg:nth-child(4) { opacity: .36; }
-  .ring.on.mode-comet .seg:nth-child(5) { opacity: .28; }
+  .ring.on.mode-comet .seg:nth-child(2) { opacity: 1; }
+  .ring.on.mode-comet .seg:nth-child(3) { opacity: .95; }
+  .ring.on.mode-comet .seg:nth-child(4) { opacity: .85; }
+  .ring.on.mode-comet .seg:nth-child(5) { opacity: .72; }
+  .ring.on.mode-comet .seg:nth-child(6) { opacity: .58; }
+  .ring.on.mode-comet .seg:nth-child(7) { opacity: .44; }
+  .ring.on.mode-comet .seg:nth-child(8) { opacity: .32; }
+  .ring.on.mode-comet .seg:nth-child(9) { opacity: .24; }
   .ring.on.mode-candle svg { animation: breathe 2.6s ease-in-out infinite; }
   .ring.on.mode-candle .seg { animation: flicker 1.2s linear infinite; }
   .ring.on.mode-candle .seg:nth-child(2n) { animation-duration: .9s; animation-delay: -.3s; }
@@ -630,7 +637,7 @@
       '<feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge>' +
       '</filter></defs><g class="ring-segs" filter="url(#ringGlow)">';
     for (var i = 0; i < 12; i++) {
-      svg += '<circle class="seg" cx="42" cy="42" r="34" pathLength="12"' +
+      svg += '<circle class="seg" style="--i:' + i + '" cx="42" cy="42" r="34" pathLength="12"' +
         ' stroke-dasharray="1.04 10.96" stroke-dashoffset="' + (-i) + '"' +
         ' transform="rotate(-90 42 42)"></circle>';
     }
