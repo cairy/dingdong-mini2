@@ -183,6 +183,34 @@ static int validate_airplay_name(const char *name, char *err, size_t errsz) {
         snprintf(err, errsz, "name too long (max 63 bytes)");
         return -1;
     }
+    /* mDNS advertises the name as UTF-8: reject malformed byte sequences
+     * (e.g. a GBK-encoded request body) so the speaker name is never garbled. */
+    p = (const unsigned char *)name;
+    while (*p) {
+        size_t need;
+        unsigned int cp, mincp;
+        if (*p < 0x80) { p++; continue; }
+        if (*p >= 0xc2 && *p <= 0xdf) { need = 1; cp = *p & 0x1f; mincp = 0x80; }
+        else if (*p >= 0xe0 && *p <= 0xef) { need = 2; cp = *p & 0x0f; mincp = 0x800; }
+        else if (*p >= 0xf0 && *p <= 0xf4) { need = 3; cp = *p & 0x07; mincp = 0x10000; }
+        else {
+            snprintf(err, errsz, "name must be valid UTF-8");
+            return -1;
+        }
+        p++;
+        while (need--) {
+            if ((*p & 0xc0) != 0x80) {
+                snprintf(err, errsz, "name must be valid UTF-8");
+                return -1;
+            }
+            cp = (cp << 6) | (*p & 0x3f);
+            p++;
+        }
+        if (cp < mincp || cp > 0x10ffff || (cp >= 0xd800 && cp <= 0xdfff)) {
+            snprintf(err, errsz, "name must be valid UTF-8");
+            return -1;
+        }
+    }
     return 0;
 }
 
@@ -464,6 +492,7 @@ static int handle_api_set(int fd, const char *which, const char *body) {
     char rr[16], rg[16], rb[16];
     char cmds[16][128];
     int ncmd = 0;
+    int name_seen = 0;
     char last[RESP_BUF];
     int v;
     int i;
@@ -662,6 +691,7 @@ static int handle_api_set(int fd, const char *which, const char *body) {
                 send_error(fd, 400, "Bad Request", err);
                 return 0;
             }
+            name_seen = 1;
             if (read_airplay_name(oldname, sizeof(oldname)) != 0)
                 oldname[0] = '\0';
             if (strcmp(oldname, raw) != 0) {
@@ -674,6 +704,15 @@ static int handle_api_set(int fd, const char *which, const char *body) {
         }
     }
     if (ncmd == 0) {
+        if (name_seen &&
+            ringvol_request("STATUS", last, sizeof(last)) == 0) {
+            char merged[RESP_BUF];
+            if (merge_status_with_name(last, merged, sizeof(merged)) == 0)
+                send_json(fd, 200, "OK", merged);
+            else
+                send_json(fd, 200, "OK", last);
+            return 0;
+        }
         send_error(fd, 400, "Bad Request", "no valid settings in body");
         return 0;
     }
