@@ -2,6 +2,11 @@
 # Start the AirPlay receiver (and NQPTP for AirPlay 2) on boot.
 # Installed to /data/etc/boot.d/90-airplay.sh and run by custom-boot.sh as root.
 
+# Keep the background watchdog alive if the launching shell exits (e.g. an
+# adb shell running install.sh closes). Services override HUP as needed.
+trap '' HUP
+umask 022
+
 BASE=/data/opt/shairport
 CONF=/data/etc/shairport-sync.conf
 LOGDIR="$BASE/log"

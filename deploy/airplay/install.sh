@@ -5,6 +5,7 @@
 #   /data/opt/dingdong-airplay/install.sh
 #
 set -eu
+umask 022
 
 HERE=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
 DEST=/data/opt/shairport
