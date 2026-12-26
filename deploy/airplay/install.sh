@@ -24,6 +24,12 @@ if [ ! -x "$HERE/bin/shairport-sync" ]; then
     exit 1
 fi
 
+# Preserve the software volume level across the upgrade (run/ is recreated).
+VOLSAVE=""
+if [ -f "$DEST/run/volume.level" ]; then
+    VOLSAVE=$(cat "$DEST/run/volume.level" 2>/dev/null || true)
+fi
+
 # Stop running services first: the old binaries live under $DEST, which is
 # about to be removed, and keeping them alive would leave the old version
 # running (and the watchdog would restart them mid-copy). The watchdog goes
@@ -57,6 +63,10 @@ if [ "$HERE" != "$DEST" ]; then
 fi
 
 mkdir -p "$DEST/log" "$DEST/run" /data/etc/boot.d
+case "$VOLSAVE" in
+    ''|*[!0-9]*) ;;
+    *) echo "$VOLSAVE" > "$DEST/run/volume.level"; chmod 644 "$DEST/run/volume.level" ;;
+esac
 chmod 755 "$DEST/bin/"* "$DEST/lib/"* "$DEST/install.sh" "$DEST/boot.d/"*.sh
 
 # Samples are available under $DEST/etc; drop stale .new copies left by
@@ -113,7 +123,7 @@ sync
 # Bring the new binaries up immediately (normal boot branch: clears the
 # sleeping flag, initialises the codec, starts watchdogs and services).
 if [ -x "$HOOK" ]; then
-    /bin/sh "$HOOK" >/dev/null 2>&1 || true
+    /bin/sh "$HOOK" || true
 fi
 
 echo "Installed to $DEST"

@@ -144,7 +144,7 @@ MODE=airplay2 bash scripts/build-airplay.sh
 - 安装前先停止 watchdog、webctl、ringvol、shairport-sync、nqptp（避免继续运行已删除的旧二进制）
 - 把 bundle 安装到 `/data/opt/shairport`，把 `boot.d/*.sh` 复制到 `/data/etc/boot.d`
 - 已有 `/data/etc/shairport-sync.conf` 时保留原配置，仅检查并追加 ringvol 所需 `sessioncontrol` hook
-- 已有 `/data/etc/ringvol.conf` / `lighting.conf` 时保留原配置；最新样例位于 `/data/opt/shairport/etc/`，不再生成 `.new` 副本（旧的 `.new` 会被清理）
+- 已有 `/data/etc/ringvol.conf` / `lighting.conf` 时保留原配置；最新样例位于 `/data/opt/shairport/etc/`，不再生成 `.new` 副本（旧的 `.new` 会被清理）；升级会保留 `run/volume.level` 软件音量档位
 - 安装完成后立即以正常启动流程重启全部服务（清除休眠标志、初始化 codec、启动 AirPlay/NQPTP/ringvol/webctl 与看护），设置页位于 `http://<音箱IP>/`
 
 ---
@@ -246,8 +246,8 @@ MODE=airplay2 bash scripts/build-airplay.sh
 | `adbd` | 系统 `android-tools-adbd` | USB ADB，**root shell**，不依赖 SSH/密码；用于部署、调试和忘记密码/key 时恢复 |
 | `dropbear` | `/data/usr/bin/android-gadget-setup` 生成并启动 `dropbear.service` | SSH TCP 22，启动参数 `-F -E -r /data/etc/dropbear/dropbear_ed25519_host_key -s -p 22`（`-s` = 仅公钥登录） |
 | `wpa_supplicant` + `udhcpc` | `custom-boot.sh` 根据 `/data/etc/wpa_supplicant.conf` 启动 | wlan0 连接 Wi-Fi 并通过 DHCP 取地址；配置有 `network={}` 才自动连接 |
-| `10-time-sync.sh` | `/data/etc/boot.d` hook | 无 RTC，开机通过 HTTP `Date` 响应头校时，失败回退 NTP（`ntp.aliyun.com`、`pool.ntp.org`）；日志 `/tmp/custom-boot.log` |
-| `90-airplay.sh watchdog` | `/data/etc/boot.d` hook | 每 30 秒检查/拉起 NQPTP、Shairport Sync、ringvol、webctl；日志超过 512 KB 轮转为最后 200 行；初始化音频 codec 路由、功放初始静音、关闭 wlan0 省电 |
+| `10-time-sync.sh` | `/data/etc/boot.d` hook | 无 RTC，开机及运行中每 6 小时由 watchdog 触发校时：优先 HTTP `Date` 响应头，失败回退 NTP（`ntp.aliyun.com`、`pool.ntp.org`）；开机日志 `/tmp/custom-boot.log`，周期校时日志 `time-sync.log` |
+| `90-airplay.sh watchdog` | `/data/etc/boot.d` hook | 每 30 秒检查/拉起 NQPTP、Shairport Sync、ringvol、webctl，每 6 小时触发一次校时；日志超过 512 KB 轮转为最后 200 行；启动时初始化音频 codec 路由、功放初始静音，若系统有 `iw` 则关闭 wlan0 省电 |
 | `nqptp` | `90-airplay.sh`（AirPlay 2 模式） | AirPlay 2 的 PTP 时钟同步服务 |
 | `shairport-sync` | `90-airplay.sh` | AirPlay 2（默认端口 7000）或 classic（端口 5000）接收与解码，使用 `/data/etc/shairport-sync.conf` |
 | `ringvol` | `90-airplay.sh` | 读取 `/dev/input/event0`、`event1` 的音量/月亮/O 键，写软件音量、控制 LED 灯环与灯效、维护静音/休眠状态文件；监听 `run/ringvol.sock` 控制口 |
@@ -429,8 +429,8 @@ USB ADB 是独立的 root 通道，和 SSH、AirPlay、休眠状态无关：
 - 单喇叭单声道 + 固定低音架 EQ；12 档设备侧音量；没有硬件混音器
 - 静音是设备本地静音（降为 0 + 关功放），**不能反向让手机自动暂停**；手机进度条仍会继续
 - 休眠时主动停止 AirPlay/NQPTP，手机会暂时看不到音箱，按月亮键唤醒后恢复；灯光若开着会继续亮，Web 设置页保持可访问
-- Web 设置页当前只做灯光/反馈/状态，不提供 Wi-Fi 密码、root 密码、固件刷写等系统设置
-- 没有 RTC；离线 boot 时时间可能停在旧日期，联网后手动运行 `/data/etc/boot.d/10-time-sync.sh`
+- Web 设置页当前只做灯光/反馈/常用运行参数（休眠开关、AirPlay 名称、夜间熄灯、按键/静音时间）/运行状态，不提供 Wi-Fi 密码、root 密码、固件刷写等系统设置
+- 没有 RTC；离线 boot 时时间可能停在旧日期。联网后 boot hook 会校时，watchdog 运行中也每 6 小时自动重校一次以抵消晶振漂移；仍可手动运行 `/data/etc/boot.d/10-time-sync.sh`
 
 ---
 
@@ -472,7 +472,7 @@ network={
 ### 4.2 开机校时
 
 - 设备没有电池 RTC，掉电后时钟会从旧日期开始，且原厂 systemd 已停用 `ntpd`
-- `10-time-sync.sh` 在联网后先通过 HTTP `Date` 响应头（`connect.rom.miui.com/generate_204`、`www.baidu.com`、`captive.apple.com`）取 UTC，失败才尝试 NTP
+- `10-time-sync.sh` 在联网后先通过 HTTP `Date` 响应头（`connect.rom.miui.com/generate_204`、`www.baidu.com`、`captive.apple.com`）取 UTC，失败才尝试 NTP；运行中由 watchdog 每 6 小时重跑一次
 - 需要手动校时：`adb shell sh /data/etc/boot.d/10-time-sync.sh`，或 `adb shell date -u -s 'YYYY-MM-DD HH:MM:SS'`
 - 日志时间戳依赖校时成功
 

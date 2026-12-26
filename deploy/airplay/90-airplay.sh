@@ -27,6 +27,7 @@ rotate_logs() {
     rotate_log "$LOGDIR/nqptp.log"
     rotate_log "$LOGDIR/ringvol.log"
     rotate_log "$LOGDIR/webctl.log"
+    rotate_log "$LOGDIR/time-sync.log"
 }
 
 [ -x "$BASE/bin/shairport-sync" ] || exit 0
@@ -200,9 +201,16 @@ esac
 
 if [ "$1" = "watchdog" ]; then
     echo $$ > "$RUNDIR/watchdog.pid"
+    tick=0
     while :; do
         sleep 30
         rotate_logs
+        tick=$((tick + 1))
+        # No RTC: re-sync the clock every 6 hours (720 * 30 s) so crystal
+        # drift does not skew logs or the night auto-off window over months.
+        if [ $((tick % 720)) -eq 0 ] && [ -x /data/etc/boot.d/10-time-sync.sh ]; then
+            /bin/sh /data/etc/boot.d/10-time-sync.sh >> "$LOGDIR/time-sync.log" 2>&1
+        fi
         [ -x "$BASE/bin/shairport-sync" ] || continue
         [ -f "$CONF" ] || continue
         start_services
