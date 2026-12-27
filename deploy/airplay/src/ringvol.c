@@ -1027,9 +1027,36 @@ static void write_text_atomic(const char *path, const char *text, int unique_tmp
         unlink(tmp);
 }
 
+static int proc_cmdline_matches(pid_t pid, const char *needle) {
+    char path[64], buf[256];
+    int fd;
+    ssize_t n, i;
+
+    if (pid <= 1)
+        return 0;
+    snprintf(path, sizeof(path), "/proc/%d/cmdline", (int)pid);
+    fd = open(path, O_RDONLY | O_CLOEXEC);
+    if (fd < 0)
+        return 0;
+    n = read(fd, buf, sizeof(buf) - 1);
+    close(fd);
+    if (n <= 0)
+        return 0;
+    for (i = 0; i < n; i++)
+        if (buf[i] == '\0')
+            buf[i] = ' ';
+    buf[n] = '\0';
+    return strstr(buf, needle) != NULL;
+}
+
+/* playback.state can survive a reboot or a shairport-sync crash, which left
+ * the ring lit as if music were still playing. The hook therefore records
+ * the pid of the shairport-sync process that reported playing; the state is
+ * only trusted while that same process is still alive. */
 static int read_playback_playing(void) {
     FILE *f = fopen(PLAYBACK_STATE_FILE, "r");
-    char buf[32];
+    char buf[64];
+    int pid = 0;
 
     if (!f)
         return 0;
@@ -1039,7 +1066,23 @@ static int read_playback_playing(void) {
         return 0;
     }
     fclose(f);
-    return strncmp(buf, "playing", 7) == 0;
+    if (strncmp(buf, "playing", 7) != 0)
+        return 0;
+    if (sscanf(buf + 7, "%d", &pid) != 1)
+        return 0;
+    return proc_cmdline_matches(pid, "shairport-sync");
+}
+
+static int read_shairport_pid(void) {
+    FILE *f = fopen(RUN_DIR "/shairport-sync.pid", "r");
+    int pid = 0;
+
+    if (!f)
+        return 0;
+    if (fscanf(f, "%d", &pid) != 1)
+        pid = 0;
+    fclose(f);
+    return pid > 1 ? pid : 0;
 }
 
 static int read_sleep_flag(time_t *start) {
@@ -1805,10 +1848,14 @@ int main(int argc, char **argv) {
     int i;
 
     if (argc >= 3 && strcmp(argv[1], "hook") == 0) {
-        if (strcmp(argv[2], "playing") == 0)
-            write_text_atomic(PLAYBACK_STATE_FILE, "playing\n", 1);
-        else if (strcmp(argv[2], "stopped") == 0)
+        if (strcmp(argv[2], "playing") == 0) {
+            char text[48];
+            snprintf(text, sizeof(text), "playing %d\n",
+                     read_shairport_pid());
+            write_text_atomic(PLAYBACK_STATE_FILE, text, 1);
+        } else if (strcmp(argv[2], "stopped") == 0) {
             write_text_atomic(PLAYBACK_STATE_FILE, "stopped\n", 1);
+        }
         return 0;
     }
 

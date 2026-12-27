@@ -30,6 +30,14 @@ rotate_logs() {
     rotate_log "$LOGDIR/time-sync.log"
 }
 
+# AirPlay is not playing when a fresh shairport-sync starts or after it is
+# stopped; clear any leftover state from before a reboot/crash so ringvol
+# does not keep the "only when playing" light on.
+reset_playback_state() {
+    printf 'stopped\n' > "$RUNDIR/playback.state.tmp" 2>/dev/null &&
+        mv "$RUNDIR/playback.state.tmp" "$RUNDIR/playback.state" 2>/dev/null || true
+}
+
 [ -x "$BASE/bin/shairport-sync" ] || exit 0
 mkdir -p "$LOGDIR" "$RUNDIR"
 
@@ -136,6 +144,7 @@ start_services() {
             fi
         fi
         if ! is_running shairport-sync; then
+            reset_playback_state
             run_bundled "$BASE/bin/shairport-sync" -c "$CONF" </dev/null >>"$LOGDIR/shairport-sync.log" 2>&1 &
             echo $! > "$RUNDIR/shairport-sync.pid"
         fi
@@ -168,6 +177,7 @@ stop_services() {
         fi
         rm -f "$RUNDIR/$name.pid"
     done
+    reset_playback_state
 }
 
 # Only fall back to the bundled ALSA data if the rootfs has no ALSA config.
