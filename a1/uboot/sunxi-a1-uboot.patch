@@ -394,7 +394,7 @@ index 0000000..1111111
 +CONFIG_REGULATOR_AXP=y
 +# CONFIG_TOOLS_MKEFICAPSULE is not set
 +CONFIG_USE_BOOTARGS=y
-+CONFIG_BOOTARGS="console=ttyGS0,115200 g_serial.use_acm=1 g_serial.use_obex=0 g_serial.idVendor=0x1d6b g_serial.idProduct=0x0104 usbcore.autosuspend=-1"
++CONFIG_BOOTARGS="console=ttyGS0,115200 g_serial.use_acm=1 g_serial.use_obex=0 g_serial.idVendor=0x1d6b g_serial.idProduct=0x0104 usbcore.autosuspend=-1 regulator_ignore_unused"
 +CONFIG_USB_MUSB_GADGET=y
 +CONFIG_CMD_USB_MASS_STORAGE=y
 +CONFIG_BOOTCOMMAND="bootz 0x42000000 0x43000000:0x2a6936 0x44000000 || ums 0 mmc 1"
