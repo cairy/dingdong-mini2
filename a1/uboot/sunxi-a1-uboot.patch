@@ -76,6 +76,32 @@ index 0000000..8e70606
 +&usbphy {
 +	status = "okay";
 +};
+diff --git a/board/sunxi/board.c b/board/sunxi/board.c
+index 2929bc1..12f4062 100644
+--- a/board/sunxi/board.c
++++ b/board/sunxi/board.c
+@@ -230,6 +230,21 @@ int board_init(void)
+ 	if (ret)
+ 		return ret;
+ 
++#ifdef CONFIG_USB_GADGET
++	{
++		struct udevice *gdev;
++
++		/*
++		 * A1 backup build: the sunxi MUSB gadget driver is probed
++		 * lazily, but the ums command needs it registered before
++		 * g_dnl_register() runs. Probe it here.
++		 */
++		ret = uclass_get_device(UCLASS_USB_GADGET_GENERIC, 0, &gdev);
++		if (ret)
++			printf("USB gadget probe failed: %d\n", ret);
++	}
++#endif
++
+ 	eth_init_board();
+ 
+ 	return 0;
 diff --git a/cmd/usb_mass_storage.c b/cmd/usb_mass_storage.c
 index 47e8b70..fa3a4bf 100644
 --- a/cmd/usb_mass_storage.c
