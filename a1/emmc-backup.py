@@ -75,12 +75,35 @@ def read_exact(h: wt.HANDLE, size: int) -> bytes:
 
 
 def get_disks():
-    ps = ("Get-Disk | Select-Object Number,FriendlyName,Model,Size,BusType,"
-          "IsReadOnly,IsBoot,IsSystem,OperationalStatus | ConvertTo-Json -Depth 3")
-    r = subprocess.run(["powershell", "-NoProfile", "-Command", ps],
+    disks = {}
+    try:
+        ps = ("Get-Disk | Select-Object Number,FriendlyName,Model,Size,BusType,"
+              "IsReadOnly,IsBoot,IsSystem,OperationalStatus | ConvertTo-Json -Depth 3")
+        r = subprocess.run(["powershell", "-NoProfile", "-Command", ps],
+                           capture_output=True, text=True, check=True)
+        data = json.loads(r.stdout or "[]")
+        for d in (data if isinstance(data, list) else [data]):
+            disks[int(d["Number"])] = d
+    except Exception:
+        pass
+    # Storage WMI can hide removable UMS devices; Win32_DiskDrive still lists them.
+    ps2 = ("$b = (Get-Partition -DriveLetter C -ErrorAction SilentlyContinue | "
+           "Select-Object -First 1).DiskNumber; "
+           "Get-CimInstance Win32_DiskDrive | ForEach-Object { "
+           "[pscustomobject]@{ Number = [int]$_.Index; FriendlyName = $_.Model; "
+           "Model = $_.Model; Size = [uint64]$_.Size; "
+           "BusType = $(if ($_.InterfaceType -eq 'USB') { 'USB' } else { $_.InterfaceType }); "
+           "IsReadOnly = $false; IsBoot = ([int]$_.Index -eq [int]$b); "
+           "IsSystem = ([int]$_.Index -eq [int]$b); OperationalStatus = $_.Status } } | "
+           "ConvertTo-Json -Depth 3")
+    r = subprocess.run(["powershell", "-NoProfile", "-Command", ps2],
                        capture_output=True, text=True, check=True)
     data = json.loads(r.stdout or "[]")
-    return data if isinstance(data, list) else [data]
+    for d in (data if isinstance(data, list) else [data]):
+        n = int(d["Number"])
+        if n not in disks:
+            disks[n] = d
+    return [disks[k] for k in sorted(disks)]
 
 
 def show_disks(disks):
