@@ -2,7 +2,8 @@
 setlocal
 cd /d "%~dp0.."
 set "FEL=vendor\a1\sunxi-tools-mingw64-530adfa\sunxi-fel.exe"
-set "IMG=vendor\a1\uboot\u-boot-a1_backup.bin"
+set "IMG=vendor\a1\uboot\u-boot-a1_backup_456.bin"
+if not "%~1"=="" set "IMG=%~1"
 if not exist "%FEL%" (
   echo Missing %FEL%
   pause
