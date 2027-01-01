@@ -219,7 +219,17 @@ CI 构建结果（commit `f8cca1b`，产物 `a1-linux-out` @ `74ce6a15`，已提
 - **DLDO1/DLDO2 = WiFi 3.3 V，且就是 I2C 超时的原因（已验证）**：反汇编原厂内核 `wifi_pm`（`.work/a1-analyze/boot-kernel.bin` 0xc002e4e4–0xc002e844）得 `regulator_set_voltage(reg, 3300000, 3300000)` 再 `regulator_enable`，配合 sys_config `wifi_power=axp22_dldo1`、`wifi_power_ext1=axp22_dldo2`。DTS 把两轨设 always-on 3.3 V 并加 `aliases { i2c0; i2c2; }`（`bb2c6f1`）后上机（构建 `cf25cd2c`）：`/dev/i2c-0`、`/dev/i2c-2` 编号与原厂一致，TWI0 扫描正常：**0x1b（TAS5731M，已用 `i2cget 0x1b 0x00..0x03` 读到 `0x6c 0x00 0x00 0xa0` 验证）**、0x35、0x3b、0x64；TWI2 扫描到 0x3c、0x3f、0x40、0x43（三个非 PA 器件的身份待查，估计含两颗 CX20810）。结论：之前 TWI0 全部超时的根因是 DLDO1/2 未上电（外设/上拉无电把总线拖住），不是引脚复用。
 - 本轮相关 commit：`77fb190`、`5bfff86`、`07edd6f`、`71ab2c9`、`cce0bd2`、`e3f1c70`、`aaf4e32`、`e5ad063`、`bb2c6f1`。
 
-### 阶段 2：音频与 WiFi 打通（待开始）
+### 阶段 2：音频与 WiFi 打通（进行中）
+- 固件侧 I2C 完成：`i2c-0` 上 0x1b = TAS5731M（读 `00=0x6c 01=0x00 02=0x00 03=0xa0`），`i2c-0` 另有 0x35/0x3b/0x64，`i2c-2` 有 0x3c/0x3f/0x40/0x43（待查）。
+- Phase 2a（`1f2e992`/`595d7d0`，CI 构建中）改动：
+  - DTS：`wifi_pwrseq`（PL06 复位，mmc-pwrseq-simple）+ `&mmc1`（`mmc1_pg_pins`，vmmc/vqmmc = `reg_dldo1`，4-bit，non-removable，keep-power-in-suspend）；`i2s0_pins`（PB4–PB7 AF2 i2s0）+ `&dai` 使能；`a1-sound` = simple-audio-card（format i2s，A33 为 bitclock/frame master，mclk-fs 256，codec = `linux,spdif-dit` 哑 codec）；`audio-pa-regulator`（regulator-fixed，PH9 常开高）。
+  - 内核配置：去掉 `# CONFIG_SND is not set`/`# CONFIG_SOUND is not set`，加 `CONFIG_SND`/`SND_SOC`/`SND_SUN4I_I2S`/`SND_SIMPLE_CARD`/`SND_SOC_SPDIF`、`CONFIG_WIRELESS`/`CFG80211`/`BRCMFMAC`/`BRCMFMAC_SDIO`。
+  - rootfs：`/lib/firmware/brcm/brcmfmac43362-sdio.bin`（= 原厂 `fw_bcm40181a2.bin`，43362a2 5.90.195.89）+ `brcmfmac43362-sdio.txt`（原厂 `nvram_ap6210.txt`，去 CRLF 和末尾 `<div></div>`）；`/usr/share/a1/tipa-new.txt`（62 条 new speaker 表，`0x..` 格式）、`pa-init.sh`（逐条 `i2ctransfer -y 0 wN@0x1b`）、`test-tone.wav`（440 Hz 1.2 s 双声道 44.1k/16b）；Buildroot 加 `alsa-utils`（aplay/amixer/speaker-test）、`iw`、`wpa_supplicant`（+cli/passphrase）。
+  - CI：新增内核符号与 rootfs 文件断言；`.gitattributes` 增加 `a1/rootfs/overlay/lib/firmware/** binary`、`**/*.wav binary`（曾因 `a1/rootfs/overlay/** text eol=lf` 把固件 CRLF→LF 转坏，`595d7d0` 用 `git add --renormalize` 修回，sha256 27f93a78…）。
+- 上机验证步骤（待做）：看 dmesg 里 `brcmfmac` SDIO 探测（mmc1）与 `sun4i-i2s`/`a1-tas5731m` 声卡注册；`iw dev` 看 wlan0（SSID/密码需用户提供）；音频：`sh /usr/share/a1/pa-init.sh && aplay -D hw:0,0 /usr/share/a1/test-tone.wav`（或默认设备），失败看 dmesg。
+- 验收：喇叭稳定出声；设备入网并可 SSH。
+
+### 阶段 2 原始说明
 
 - I2S + TAS5731M 初始化，播放测试音；调音量/静音/上下电防噗声
 - AP6210 brcmfmac 加载固件+nvram，扫描并连上 2.4 GHz WiFi
