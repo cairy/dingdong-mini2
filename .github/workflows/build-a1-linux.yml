@@ -67,7 +67,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p .work out/logs
-          wget -q -O .work/linux.tar.xz "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-${LINUX_VERSION}.tar.xz"
+          exec > >(tee .work/kernel-step.log) 2>&1
+          wget -q --tries=3 --timeout=60 -O .work/linux.tar.xz "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-${LINUX_VERSION}.tar.xz"
           tar -C .work -xf .work/linux.tar.xz
           LINUX="$PWD/.work/linux-${LINUX_VERSION}"
           cp a1/linux/sun8i-a33-a1.dts "$LINUX/arch/arm/boot/dts/allwinner/"
@@ -75,10 +76,11 @@ jobs:
           export ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf-
           KBUILD="$PWD/.work/kbuild"
           make -C "$LINUX" O="$KBUILD" sunxi_defconfig
-          "$LINUX/scripts/kconfig/merge_config.sh" -m -O "$KBUILD" a1/linux/a1.config
+          # merge the A1 fragment on top of the full sunxi_defconfig
+          cat a1/linux/a1.config >> "$KBUILD/.config"
           make -C "$LINUX" O="$KBUILD" olddefconfig
           cp "$KBUILD/.config" out/config-linux.txt
-          for sym in CONFIG_CONFIGFS_FS CONFIG_USB_CONFIGFS CONFIG_USB_CONFIGFS_ACM CONFIG_USB_CONFIGFS_RNDIS CONFIG_DEVTMPFS CONFIG_DEVTMPFS_MOUNT CONFIG_MMC_SUNXI CONFIG_MFD_AXP20X_RSB CONFIG_REGULATOR_AXP20X CONFIG_USB_MUSB_SUNXI CONFIG_USB_GADGET; do
+          for sym in CONFIG_CONFIGFS_FS CONFIG_USB_CONFIGFS CONFIG_USB_CONFIGFS_ACM CONFIG_USB_CONFIGFS_RNDIS CONFIG_DEVTMPFS CONFIG_DEVTMPFS_MOUNT CONFIG_MMC_SUNXI CONFIG_MFD_AXP20X_RSB CONFIG_REGULATOR_AXP20X CONFIG_USB_MUSB_SUNXI CONFIG_USB_GADGET CONFIG_ARCH_SUNXI; do
             grep -q "^${sym}=y" "$KBUILD/.config" || { echo "missing ${sym}=y"; exit 1; }
           done
           if ! grep -q '^CONFIG_USB_MUSB_GADGET=y' "$KBUILD/.config" && ! grep -q '^CONFIG_USB_MUSB_DUAL_ROLE=y' "$KBUILD/.config"; then
@@ -95,7 +97,8 @@ jobs:
         run: |
           set -euo pipefail
           mkdir -p .work out/logs
-          wget -q -O .work/buildroot.tar.gz "https://buildroot.org/downloads/buildroot-${BUILDROOT_VERSION}.tar.gz"
+          exec > >(tee .work/buildroot-step.log) 2>&1
+          wget -q --tries=3 --timeout=60 -O .work/buildroot.tar.gz "https://buildroot.org/downloads/buildroot-${BUILDROOT_VERSION}.tar.gz"
           tar -C .work -xf .work/buildroot.tar.gz
           BR="$PWD/.work/buildroot-${BUILDROOT_VERSION}"
           mkdir -p "$BR/board/a1"
@@ -119,7 +122,9 @@ jobs:
           mkdir -p out/logs
           echo "${GITHUB_SHA} ${GITHUB_JOB}" > out/build-info.txt
           cp a1/fel-linux.cmd out/fel-linux.cmd
-          cp .work/build-a1_linux.log .work/linux-build.log .work/buildroot-build.log out/logs/ 2>/dev/null || true
+          for f in .work/build-a1_linux.log .work/kernel-step.log .work/linux-build.log .work/buildroot-step.log .work/buildroot-build.log; do
+            if [ -f "$f" ]; then cp "$f" out/logs/; fi
+          done
           cd out
           git init -q
           git config user.name "github-actions[bot]"
