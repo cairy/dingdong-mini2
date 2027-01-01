@@ -94,7 +94,8 @@
   - 按键：`sunxi-keyboard.ko`，`usr/keylayout/sunxi-keyboard.kl`（HOME keycode 102、BACK 28、MENU 139、VOL- 115、VOL+ 114）。
   - 灯：`leds-sunxi.ko`，`bin/lights_leds.sh` 显示 `/sys/class/leds/{red,green,blue}_led`；另有 `/dev/power_led`。
   - 原厂固件 `vendor/modules/config.txt`（WiFi 国家码/省电参数）已提取。
-- `/data`（ext4 256 MB）尚未解包，可能有 WiFi 配置、设备私有数据；不阻塞主线方案。
+- **板级配置（sys_config/script.bin）**：在引导区（~19.5–20 MiB 的 0x135e000 起，长度 0x9b24）找到 Allwinner 二进制 sys_config 的键表（`product/platform/target`、`wifi_para`、`ap6xxx_wl_regon/host_wake`、`i2s0`、`audio0`、`pa_single_vol/pa_double_used`、`pmu_*` 等 key 及 offset/len/type 描述符），值区需进一步解码；这是获取引脚/GPIO 的直接来源。
+- `/data`（ext4 256 MB）已列出，含原厂运行日志（logcat/tombstones/shared_prefs），可按需用于查 GPIO/驱动加载信息。
 
 **阶段 0 待做**：反汇编/提取 `i2c_tipa` 的 I2C 地址与初始化序列、I2S0 引脚与时钟配置（可从原厂 kernel 3.4 的板级配置/符号与 `tipa_reinit.ko` 入手，必要时读原厂 `/data`）；核实 AP6210 的 SDIO 控制器编号、上电使能 GPIO（WL_REG_ON）与 host-wake GPIO（原厂 `bcmdhd.ko` 的 `rfkill`/`ap6xxx` 配置或板级 sys_config）；整理出可直接写进主线 DTS 的参数清单。
 
