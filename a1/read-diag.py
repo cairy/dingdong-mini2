@@ -24,9 +24,9 @@ def main():
               " (run as Administrator?)")
         return 1
     try:
-        buf = ctypes.create_string_buffer(262144)
+        buf = ctypes.create_string_buffer(65536)
         nread = wt.DWORD(0)
-        if not k.ReadFile(h, buf, 262144, ctypes.byref(nread), None):
+        if not k.ReadFile(h, buf, 65536, ctypes.byref(nread), None):
             print(f"ReadFile failed, err={ctypes.get_last_error()}")
             return 1
     finally:
