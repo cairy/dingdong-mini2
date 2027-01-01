@@ -226,6 +226,7 @@ CI 构建结果（commit `f8cca1b`，产物 `a1-linux-out` @ `74ce6a15`，已提
   - 内核配置：去掉 `# CONFIG_SND is not set`/`# CONFIG_SOUND is not set`，加 `CONFIG_SND`/`SND_SOC`/`SND_SUN4I_I2S`/`SND_SIMPLE_CARD`/`SND_SOC_SPDIF`、`CONFIG_WIRELESS`/`CFG80211`/`BRCMFMAC`/`BRCMFMAC_SDIO`。
   - rootfs：`/lib/firmware/brcm/brcmfmac43362-sdio.bin`（= 原厂 `fw_bcm40181a2.bin`，43362a2 5.90.195.89）+ `brcmfmac43362-sdio.txt`（原厂 `nvram_ap6210.txt`，去 CRLF 和末尾 `<div></div>`）；`/usr/share/a1/tipa-new.txt`（62 条 new speaker 表，`0x..` 格式）、`pa-init.sh`（逐条 `i2ctransfer -y 0 wN@0x1b`）、`test-tone.wav`（440 Hz 1.2 s 双声道 44.1k/16b）；Buildroot 加 `alsa-utils`（aplay/amixer/speaker-test）、`iw`、`wpa_supplicant`（+cli/passphrase）。
   - CI：新增内核符号与 rootfs 文件断言；`.gitattributes` 增加 `a1/rootfs/overlay/lib/firmware/** binary`、`**/*.wav binary`（曾因 `a1/rootfs/overlay/** text eol=lf` 把固件 CRLF→LF 转坏，`595d7d0` 用 `git add --renormalize` 修回，sha256 27f93a78…）。
+- Phase 2a 构建踩坑：① `CONFIG_BRCMFMAC` 依赖 `CONFIG_WLAN` 菜单（sunxi_defconfig 关着），补 `CONFIG_WLAN=y`（`7681373`）；② `pa-init.sh` 在 Git 索引里是 644（Windows `core.fileMode=false` 丢了 +x），`git update-index --chmod=+x` 修正（`8009efb`）；固件二进制曾被 `a1/rootfs/overlay/** text eol=lf` 转坏，已加 binary 规则。
 - 上机验证步骤（待做）：看 dmesg 里 `brcmfmac` SDIO 探测（mmc1）与 `sun4i-i2s`/`a1-tas5731m` 声卡注册；`iw dev` 看 wlan0（SSID/密码需用户提供）；音频：`sh /usr/share/a1/pa-init.sh && aplay -D hw:0,0 /usr/share/a1/test-tone.wav`（或默认设备），失败看 dmesg。
 - 验收：喇叭稳定出声；设备入网并可 SSH。
 
