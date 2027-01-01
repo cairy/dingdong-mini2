@@ -12,19 +12,17 @@ index 7c8cf3a..ed823a0 100644
  	sun8i-a33-inet-d978-rev2.dtb \
 diff --git a/arch/arm/dts/sun8i-a33-a1.dts b/arch/arm/dts/sun8i-a33-a1.dts
 new file mode 100644
-index 0000000..8e70606
+index 0000000..e38140c
 --- /dev/null
 +++ b/arch/arm/dts/sun8i-a33-a1.dts
-@@ -0,0 +1,60 @@
+@@ -0,0 +1,68 @@
 +// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
 +/*
 + * Minimal Allwinner R16/A33 DTS for the Dingdong A1 FEL eMMC backup:
-+ * - only the eMMC on MMC2 (8-bit) is enabled; aliased as mmc0 so UMS sees it
-+ *   as block device 0
++ * - eMMC on MMC2 (8-bit), aliased as mmc0 so UMS sees it as block device 0
++ * - AXP223 on RSB so the MMC core can enable DCDC1 (eMMC VCC)
 + * - USB OTG forced to peripheral, no VBUS drive / ID detection
 + * - UART0 (PB4/PB5) enabled for an optional serial console
-+ * - no PMIC/RSB dependency: eMMC relies on the power rails the PMIC enables
-+ *   at power-on (the same rails the BROM/boot0 use)
 + */
 +
 +/dts-v1/;
@@ -42,20 +40,12 @@ index 0000000..8e70606
 +	chosen {
 +		stdout-path = "serial0:115200n8";
 +	};
-+
-+	reg_vcc3v3: regulator-vcc3v3 {
-+		compatible = "regulator-fixed";
-+		regulator-name = "vcc3v3";
-+		regulator-min-microvolt = <3300000>;
-+		regulator-max-microvolt = <3300000>;
-+		regulator-always-on;
-+	};
 +};
 +
 +&mmc2 {
 +	pinctrl-names = "default";
 +	pinctrl-0 = <&mmc2_8bit_pins>;
-+	vmmc-supply = <&reg_vcc3v3>;
++	vmmc-supply = <&reg_dcdc1>;
 +	bus-width = <8>;
 +	non-removable;
 +	cap-mmc-hw-reset;
@@ -66,6 +56,24 @@ index 0000000..8e70606
 +	pinctrl-names = "default";
 +	pinctrl-0 = <&uart0_pb_pins>;
 +	status = "okay";
++};
++
++&r_rsb {
++	status = "okay";
++
++	axp22x: pmic@3a3 {
++		compatible = "x-powers,axp223";
++		reg = <0x3a3>;
++	};
++};
++
++#include "axp223.dtsi"
++
++&reg_dcdc1 {
++	regulator-always-on;
++	regulator-min-microvolt = <3000000>;
++	regulator-max-microvolt = <3000000>;
++	regulator-name = "vcc-3v0";
 +};
 +
 +&usb_otg {
@@ -103,29 +111,143 @@ index 2929bc1..12f4062 100644
  
  	return 0;
 diff --git a/cmd/usb_mass_storage.c b/cmd/usb_mass_storage.c
-index 47e8b70..fa3a4bf 100644
+index 47e8b70..b8da96c 100644
 --- a/cmd/usb_mass_storage.c
 +++ b/cmd/usb_mass_storage.c
-@@ -31,10 +31,9 @@ static int ums_read_sector(struct ums *ums_dev,
+@@ -12,6 +12,7 @@
+ #include <errno.h>
+ #include <g_dnl.h>
+ #include <malloc.h>
++#include <mmc.h>
+ #include <part.h>
+ #include <usb.h>
+ #include <usb_mass_storage.h>
+@@ -31,10 +32,87 @@ static int ums_read_sector(struct ums *ums_dev,
  static int ums_write_sector(struct ums *ums_dev,
  			    ulong start, lbaint_t blkcnt, const void *buf)
  {
 -	struct blk_desc *block_dev = &ums_dev->block_dev;
 -	lbaint_t blkstart = start + ums_dev->start_sector;
--
--	return blk_dwrite(block_dev, blkstart, blkcnt, buf);
 +	/* A1 backup build: never write to storage. */
 +	printf("ums: refused write of " LBAF " blocks at " LBAF "\n", blkcnt, start);
 +	return 0;
++}
+ 
+-	return blk_dwrite(block_dev, blkstart, blkcnt, buf);
++/*
++ * A1 backup build: diagnostics. If the eMMC UMS LUN cannot be set up,
++ * the boot command falls back to "ums 0 diag 0", which exposes this
++ * text buffer as a small read-only disk so the host can read why.
++ */
++#define A1_DIAG_SIZE 4096
++static char a1_diag_buf[A1_DIAG_SIZE];
++
++static void a1_diag_fill(void)
++{
++	char *p = a1_diag_buf;
++	int n = 0, i;
++
++	n += snprintf(p + n, A1_DIAG_SIZE - n, "A1 U-Boot diag\n");
++	for (i = 0; i < 3 && n < A1_DIAG_SIZE - 256; i++) {
++		struct mmc *mmc = find_mmc_device(i);
++		struct blk_desc *desc;
++		u8 sec[512];
++		ulong r;
++		int ret;
++
++		if (!mmc) {
++			n += snprintf(p + n, A1_DIAG_SIZE - n,
++				      "mmc%d: not found\n", i);
++			continue;
++		}
++		ret = mmc_init(mmc);
++		if (ret) {
++			n += snprintf(p + n, A1_DIAG_SIZE - n,
++				      "mmc%d: init ret=%d\n", i, ret);
++			continue;
++		}
++		desc = mmc_get_blk_desc(mmc);
++		if (!desc) {
++			n += snprintf(p + n, A1_DIAG_SIZE - n,
++				      "mmc%d: no blk desc\n", i);
++			continue;
++		}
++		r = blk_dread(desc, 0, 1, sec);
++		n += snprintf(p + n, A1_DIAG_SIZE - n,
++			      "mmc%d: ok lba=%lu blksz=%lu part=%d read0=%lu\n",
++			      i, (unsigned long)desc->lba,
++			      (unsigned long)desc->blksz, desc->part_type, r);
++		if (r == 1) {
++			int j;
++
++			n += snprintf(p + n, A1_DIAG_SIZE - n, "  sec0:");
++			for (j = 0; j < 16; j++)
++				n += snprintf(p + n, A1_DIAG_SIZE - n, " %02x",
++					      sec[j]);
++			n += snprintf(p + n, A1_DIAG_SIZE - n, "\n");
++		}
++	}
++}
++
++static int ums_diag_read_sector(struct ums *ums_dev,
++				ulong start, lbaint_t blkcnt, void *buf)
++{
++	static int filled;
++	size_t off = (size_t)start * 512;
++	size_t len = (size_t)blkcnt * 512;
++	char *dst = buf;
++
++	if (!filled) {
++		a1_diag_fill();
++		filled = 1;
++	}
++
++	memset(dst, 0, len);
++	if (off < A1_DIAG_SIZE) {
++		if (off + len > A1_DIAG_SIZE)
++			len = A1_DIAG_SIZE - off;
++		memcpy(dst, a1_diag_buf + off, len);
++	}
++
++	return blkcnt;
  }
  
  static struct ums *ums;
+@@ -69,6 +147,28 @@ static int ums_init(const char *devtype, const char *devnums_part_str)
+ 	t = s;
+ 	ums_count = 0;
+ 
++	if (!strcmp(devtype, "diag")) {
++		ums_new = realloc(ums, sizeof(*ums));
++		if (!ums_new)
++			goto cleanup;
++		ums = ums_new;
++		memset(&ums[0], 0, sizeof(ums[0]));
++		ums_count = 1;
++		ums[0].start_sector = 0;
++		ums[0].num_sectors = A1_DIAG_SIZE / 512;
++		ums[0].read_sector = ums_diag_read_sector;
++		ums[0].write_sector = ums_write_sector;
++		ums[0].block_dev.blksz = 512;
++		ums[0].block_dev.log2blksz = 9;
++		name = malloc(UMS_NAME_LEN);
++		if (!name)
++			goto cleanup;
++		snprintf(name, UMS_NAME_LEN, "A1 diag");
++		ums[0].name = name;
++		free(s);
++		return 0;
++	}
++
+ 	for (;;) {
+ 		devnum_part_str = strsep(&t, ",");
+ 		if (!devnum_part_str)
 diff --git a/configs/a1_backup_456_defconfig b/configs/a1_backup_456_defconfig
 new file mode 100644
-index 0000000..ca34e26
+index 0000000..7877912
 --- /dev/null
 +++ b/configs/a1_backup_456_defconfig
-@@ -0,0 +1,15 @@
+@@ -0,0 +1,16 @@
 +CONFIG_ARM=y
 +CONFIG_ARCH_SUNXI=y
 +CONFIG_DEFAULT_DEVICE_TREE="sun8i-a33-a1"
@@ -137,16 +259,17 @@ index 0000000..ca34e26
 +# CONFIG_VIDEO_SUNXI is not set
 +# CONFIG_SYS_MALLOC_CLEAR_ON_INIT is not set
 +CONFIG_BOOTDELAY=-2
-+CONFIG_BOOTCOMMAND="fastboot usb 0"
 +CONFIG_USB_MUSB_GADGET=y
 +CONFIG_CMD_USB_MASS_STORAGE=y
++CONFIG_REGULATOR_AXP=y
 +# CONFIG_TOOLS_MKEFICAPSULE is not set
++CONFIG_BOOTCOMMAND="ums 0 mmc 0 || ums 0 diag 0"
 diff --git a/configs/a1_backup_528_defconfig b/configs/a1_backup_528_defconfig
 new file mode 100644
-index 0000000..d026980
+index 0000000..6e25d01
 --- /dev/null
 +++ b/configs/a1_backup_528_defconfig
-@@ -0,0 +1,16 @@
+@@ -0,0 +1,17 @@
 +CONFIG_ARM=y
 +CONFIG_ARCH_SUNXI=y
 +CONFIG_DEFAULT_DEVICE_TREE="sun8i-a33-a1"
@@ -159,16 +282,17 @@ index 0000000..d026980
 +# CONFIG_VIDEO_SUNXI is not set
 +# CONFIG_SYS_MALLOC_CLEAR_ON_INIT is not set
 +CONFIG_BOOTDELAY=-2
-+CONFIG_BOOTCOMMAND="fastboot usb 0"
 +CONFIG_USB_MUSB_GADGET=y
 +CONFIG_CMD_USB_MASS_STORAGE=y
++CONFIG_REGULATOR_AXP=y
 +# CONFIG_TOOLS_MKEFICAPSULE is not set
++CONFIG_BOOTCOMMAND="ums 0 mmc 0 || ums 0 diag 0"
 diff --git a/configs/a1_backup_defconfig b/configs/a1_backup_defconfig
 new file mode 100644
-index 0000000..e8d2683
+index 0000000..fa8160d
 --- /dev/null
 +++ b/configs/a1_backup_defconfig
-@@ -0,0 +1,16 @@
+@@ -0,0 +1,17 @@
 +CONFIG_ARM=y
 +CONFIG_ARCH_SUNXI=y
 +CONFIG_DEFAULT_DEVICE_TREE="sun8i-a33-a1"
@@ -181,10 +305,11 @@ index 0000000..e8d2683
 +# CONFIG_VIDEO_SUNXI is not set
 +# CONFIG_SYS_MALLOC_CLEAR_ON_INIT is not set
 +CONFIG_BOOTDELAY=-2
-+CONFIG_BOOTCOMMAND="fastboot usb 0"
 +CONFIG_USB_MUSB_GADGET=y
 +CONFIG_CMD_USB_MASS_STORAGE=y
++CONFIG_REGULATOR_AXP=y
 +# CONFIG_TOOLS_MKEFICAPSULE is not set
++CONFIG_BOOTCOMMAND="ums 0 mmc 0 || ums 0 diag 0"
 diff --git a/drivers/usb/gadget/f_mass_storage.c b/drivers/usb/gadget/f_mass_storage.c
 index 71dc58d..fe4f71d 100644
 --- a/drivers/usb/gadget/f_mass_storage.c
