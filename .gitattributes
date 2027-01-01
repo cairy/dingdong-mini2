@@ -9,3 +9,5 @@ a1/linux/* text eol=lf
 a1/rootfs/*.fragment text eol=lf
 a1/uboot/*.patch text eol=lf
 *.html text eol=lf
+a1/rootfs/overlay/lib/firmware/** binary
+a1/rootfs/overlay/**/*.wav binary
