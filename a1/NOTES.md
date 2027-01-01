@@ -227,7 +227,10 @@ CI 构建结果（commit `f8cca1b`，产物 `a1-linux-out` @ `74ce6a15`，已提
   - rootfs：`/lib/firmware/brcm/brcmfmac43362-sdio.bin`（= 原厂 `fw_bcm40181a2.bin`，43362a2 5.90.195.89）+ `brcmfmac43362-sdio.txt`（原厂 `nvram_ap6210.txt`，去 CRLF 和末尾 `<div></div>`）；`/usr/share/a1/tipa-new.txt`（62 条 new speaker 表，`0x..` 格式）、`pa-init.sh`（逐条 `i2ctransfer -y 0 wN@0x1b`）、`test-tone.wav`（440 Hz 1.2 s 双声道 44.1k/16b）；Buildroot 加 `alsa-utils`（aplay/amixer/speaker-test）、`iw`、`wpa_supplicant`（+cli/passphrase）。
   - CI：新增内核符号与 rootfs 文件断言；`.gitattributes` 增加 `a1/rootfs/overlay/lib/firmware/** binary`、`**/*.wav binary`（曾因 `a1/rootfs/overlay/** text eol=lf` 把固件 CRLF→LF 转坏，`595d7d0` 用 `git add --renormalize` 修回，sha256 27f93a78…）。
 - Phase 2a 构建踩坑：① `CONFIG_BRCMFMAC` 依赖 `CONFIG_WLAN` 菜单（sunxi_defconfig 关着），补 `CONFIG_WLAN=y`（`7681373`）；② `pa-init.sh` 在 Git 索引里是 644（Windows `core.fileMode=false` 丢了 +x），`git update-index --chmod=+x` 修正（`8009efb`）；固件二进制曾被 `a1/rootfs/overlay/** text eol=lf` 转坏，已加 binary 规则。
-- 上机验证步骤（待做）：看 dmesg 里 `brcmfmac` SDIO 探测（mmc1）与 `sun4i-i2s`/`a1-tas5731m` 声卡注册；`iw dev` 看 wlan0（SSID/密码需用户提供）；音频：`sh /usr/share/a1/pa-init.sh && aplay -D hw:0,0 /usr/share/a1/test-tone.wav`（或默认设备），失败看 dmesg。
+- 上机验证（2027-01-01 夜，构建 `7fccb64`，PA 为安全起见暂不使能）：
+  - **WiFi 打通**：`mmc0`（`1c10000.mmc`）识别 SDIO 卡，`brcmfmac: using brcm/brcmfmac43362-sdio for chip BCM43362/1`，加载固件 `wl0: Nov 25 2013 version 5.90.195.89.13 FWID 01-c2d628b1`，生成 `wlan0`（MAC 28:ed:e0:3b:63:b1）。`brcmfmac43362-sdio.dingdong,a1.bin`/`clm_blob`/`txcap_blob` 的 `-2` 无害（回落到 `brcmfmac43362-sdio.bin`）。`wpa_passphrase` 写 `/etc/wpa_supplicant.conf`，`wpa_supplicant -B -i wlan0 -c ... -D nl80211` 连上 2.4G（ch3 / 2422 MHz，-37 dBm），`udhcpc -i wlan0 -b -q -n` 拿到 192.168.11.211/24，ping 223.5.5.5 通（~24 ms）。注意 S40 因 ttyGS0 提前退出，/var/run、/var/log 未建，wpa_cli 控制 socket 建不了（需后续在 rootfs 脚本或 S40 补 mkdir）。
+  - **声卡注册成功**：`/proc/asound/cards` → card 0 `a1-tas5731m` [simple-card]；`aplay -l` 见 `1c22c00.dai-dit-hifi dit-hifi-0` 播放设备。**未做发声测试**（用户要求夜间静音）：DTS 暂时去掉 `audio-pa` 的 always-on/boot-on，PH9 上电为低。
+- 下一步：白天允许出声时恢复 PH9 使能（regulator-always-on 或用户态 gpio），`sh /usr/share/a1/pa-init.sh` 后 `aplay -D hw:0,0 /usr/share/a1/test-tone.wav`；再验证 WiFi 开机自连与 SSH（RNDIS 与 g_serial 规范）。
 - 验收：喇叭稳定出声；设备入网并可 SSH。
 
 ### 阶段 2 原始说明
