@@ -82,6 +82,10 @@
  * regulator late cleanup shuts it down and the CPU dies on the spot (diag2:
  * the USB console closes exactly at "[30.556094] dc5ldo: disabling").
  * Reference A33 boards (A33-OlinuXino) mark it always-on as vdd-cpus too.
+ * ALDO1 likewise stays enabled at its 3.0 V reset default (vcc-io on A33
+ * reference boards; the stock power_sply doesn't list it either) and shutting
+ * it down kills I/O as well (diag with dc5ldo always-on died at the next
+ * unused rail in the cleanup order, ALDO1).
  * dc1sw (stock lcd_power, no LCD on this board) is deliberately left off.
  */
 &reg_dc5ldo {
@@ -94,6 +98,11 @@
 	regulator-min-microvolt = <1500000>;
 	regulator-max-microvolt = <1500000>;
 	regulator-name = "vcc-dram";
+};
+
+&reg_aldo1 {
+	regulator-always-on;
+	regulator-name = "vcc-io";
 };
 
 &reg_aldo2 {
