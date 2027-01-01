@@ -111,10 +111,14 @@ index 2929bc1..12f4062 100644
  
  	return 0;
 diff --git a/cmd/usb_mass_storage.c b/cmd/usb_mass_storage.c
-index 47e8b70..f7f8232 100644
+index 47e8b70..794c3d0 100644
 --- a/cmd/usb_mass_storage.c
 +++ b/cmd/usb_mass_storage.c
-@@ -9,10 +9,13 @@
+@@ -6,19 +6,25 @@
+  * Copyright (c) 2015, NVIDIA CORPORATION. All rights reserved.
+  */
+ 
++#include <asm/global_data.h>
  #include <blk.h>
  #include <command.h>
  #include <console.h>
@@ -128,7 +132,15 @@ index 47e8b70..f7f8232 100644
  #include <usb.h>
  #include <usb_mass_storage.h>
  #include <watchdog.h>
-@@ -31,10 +34,150 @@ static int ums_read_sector(struct ums *ums_dev,
+ #include <linux/delay.h>
+ #include <linux/printk.h>
+ 
++DECLARE_GLOBAL_DATA_PTR;
++
+ static int ums_read_sector(struct ums *ums_dev,
+ 			   ulong start, lbaint_t blkcnt, void *buf)
+ {
+@@ -31,10 +37,154 @@ static int ums_read_sector(struct ums *ums_dev,
  static int ums_write_sector(struct ums *ums_dev,
  			    ulong start, lbaint_t blkcnt, const void *buf)
  {
@@ -145,7 +157,7 @@ index 47e8b70..f7f8232 100644
 + * the boot command falls back to "ums 0 diag 0", which exposes this
 + * text buffer as a small read-only disk so the host can read why.
 + */
-+#define A1_DIAG_TEXT_SIZE 131072
++#define A1_DIAG_TEXT_SIZE 262144
 +#define A1_DIAG_DISK_SIZE (8 * 1024 * 1024)
 +static char a1_diag_buf[A1_DIAG_TEXT_SIZE];
 +
@@ -187,12 +199,16 @@ index 47e8b70..f7f8232 100644
 +	int n = 0, i;
 +	struct udevice *dev;
 +
-+	n += snprintf(p + n, A1_DIAG_TEXT_SIZE - n, "A1 U-Boot diag\n");
++	/* Keep diagnostic output off the (unused) serial port so that the
++	 * synchronous UART writes do not delay USB enumeration. */
++	gd->flags |= GD_FLG_SILENT;
 +
-+	{
-+		int ret = uclass_get_device(UCLASS_PMIC, 0, &dev);
++	n += snprintf(p + n, A1_DIAG_TEXT_SIZE - n, "A1 U-Boot diag\n");
  
 -	return blk_dwrite(block_dev, blkstart, blkcnt, buf);
++	{
++		int ret = uclass_get_device(UCLASS_PMIC, 0, &dev);
++
 +		if (ret)
 +			n += snprintf(p + n, A1_DIAG_TEXT_SIZE - n,
 +				      "pmic0: ret=%d\n", ret);
@@ -282,7 +298,7 @@ index 47e8b70..f7f8232 100644
  }
  
  static struct ums *ums;
-@@ -69,6 +212,29 @@ static int ums_init(const char *devtype, const char *devnums_part_str)
+@@ -69,6 +219,29 @@ static int ums_init(const char *devtype, const char *devnums_part_str)
  	t = s;
  	ums_count = 0;
  
@@ -314,10 +330,10 @@ index 47e8b70..f7f8232 100644
  		if (!devnum_part_str)
 diff --git a/configs/a1_backup_456_defconfig b/configs/a1_backup_456_defconfig
 new file mode 100644
-index 0000000..438fd5b
+index 0000000..e2d7176
 --- /dev/null
 +++ b/configs/a1_backup_456_defconfig
-@@ -0,0 +1,19 @@
+@@ -0,0 +1,20 @@
 +CONFIG_ARM=y
 +CONFIG_ARCH_SUNXI=y
 +CONFIG_DEFAULT_DEVICE_TREE="sun8i-a33-a1"
@@ -333,16 +349,17 @@ index 0000000..438fd5b
 +CONFIG_CMD_USB_MASS_STORAGE=y
 +CONFIG_REGULATOR_AXP=y
 +CONFIG_CONSOLE_RECORD=y
-+CONFIG_CONSOLE_RECORD_OUT_SIZE=0x20000
++CONFIG_CONSOLE_RECORD_OUT_SIZE=0x40000
++CONFIG_SILENT_CONSOLE=y
 +CONFIG_LOGLEVEL=8
 +# CONFIG_TOOLS_MKEFICAPSULE is not set
-+CONFIG_BOOTCOMMAND="ums 0 mmc 1 || ums 0 diag 0"
++CONFIG_BOOTCOMMAND="ums 0 diag 0"
 diff --git a/configs/a1_backup_528_defconfig b/configs/a1_backup_528_defconfig
 new file mode 100644
-index 0000000..cefc87b
+index 0000000..e6e0afe
 --- /dev/null
 +++ b/configs/a1_backup_528_defconfig
-@@ -0,0 +1,20 @@
+@@ -0,0 +1,21 @@
 +CONFIG_ARM=y
 +CONFIG_ARCH_SUNXI=y
 +CONFIG_DEFAULT_DEVICE_TREE="sun8i-a33-a1"
@@ -359,16 +376,17 @@ index 0000000..cefc87b
 +CONFIG_CMD_USB_MASS_STORAGE=y
 +CONFIG_REGULATOR_AXP=y
 +CONFIG_CONSOLE_RECORD=y
-+CONFIG_CONSOLE_RECORD_OUT_SIZE=0x20000
++CONFIG_CONSOLE_RECORD_OUT_SIZE=0x40000
++CONFIG_SILENT_CONSOLE=y
 +CONFIG_LOGLEVEL=8
 +# CONFIG_TOOLS_MKEFICAPSULE is not set
-+CONFIG_BOOTCOMMAND="ums 0 mmc 1 || ums 0 diag 0"
++CONFIG_BOOTCOMMAND="ums 0 diag 0"
 diff --git a/configs/a1_backup_defconfig b/configs/a1_backup_defconfig
 new file mode 100644
-index 0000000..b299341
+index 0000000..03cfc1e
 --- /dev/null
 +++ b/configs/a1_backup_defconfig
-@@ -0,0 +1,20 @@
+@@ -0,0 +1,21 @@
 +CONFIG_ARM=y
 +CONFIG_ARCH_SUNXI=y
 +CONFIG_DEFAULT_DEVICE_TREE="sun8i-a33-a1"
@@ -385,10 +403,11 @@ index 0000000..b299341
 +CONFIG_CMD_USB_MASS_STORAGE=y
 +CONFIG_REGULATOR_AXP=y
 +CONFIG_CONSOLE_RECORD=y
-+CONFIG_CONSOLE_RECORD_OUT_SIZE=0x20000
++CONFIG_CONSOLE_RECORD_OUT_SIZE=0x40000
++CONFIG_SILENT_CONSOLE=y
 +CONFIG_LOGLEVEL=8
 +# CONFIG_TOOLS_MKEFICAPSULE is not set
-+CONFIG_BOOTCOMMAND="ums 0 mmc 1 || ums 0 diag 0"
++CONFIG_BOOTCOMMAND="ums 0 diag 0"
 diff --git a/drivers/usb/gadget/f_mass_storage.c b/drivers/usb/gadget/f_mass_storage.c
 index 71dc58d..870b861 100644
 --- a/drivers/usb/gadget/f_mass_storage.c
