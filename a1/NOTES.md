@@ -1,6 +1,6 @@
 # 叮咚 A1（LLSS-A001）AirPlay 2 改造项目笔记
 
-状态总览（2027-01-01）：eMMC 全盘备份完成并校验通过；原厂固件结构已初步摸清；下一步是解出原厂 `/system` 里的驱动模块、WiFi 固件与功放配置，然后搭主线 Linux 的首次启动镜像。
+状态总览（2027-01-01）：eMMC 全盘备份完成并校验通过；阶段 0（原厂固件离线解析）完成——板级引脚/供电、TAS5731M 功放地址与初始化表、AP6210 WiFi 引脚与固件已全部解出；下一步是阶段 1：主线 DTS + Buildroot 首次启动镜像（只剩 PA 总线、LED GPIO、LRADC 键值留待上机确认）。
 
 ## 1. 目标与需求
 
@@ -17,13 +17,13 @@
 | 项目 | 内容 | 来源/状态 |
 | --- | --- | --- |
 | SoC | 全志 R16 / A33（FEL 上报 `AWUSBFEX soc=00001667(A33)`，平台 `sun8iw5p1`） | 已验证 |
-| 内存 | 512 MB DDR3（U-Boot DRAM 456 MHz 可跑） | 待以主线 dmesg 复核 |
-| 存储 | eMMC 3,959,422,976 B（7,733,248×512 B 扇区），mmc dev 1 | 已验证 |
-| PMIC | AXP223（RSB 0x3a3），DCDC1 供 eMMC 3.0 V | U-Boot DTS + diag 已验证 |
-| 音频 | R16 I2S → TAS5731M → 5 个喇叭；原厂内核有 `tipa_reinit.ko` | 已从原厂镜像确认存在；TAS5731M 初始化需从原厂解出 |
-| 麦克风 | 2× 科胜讯 CX20810（原厂内核 `i2c_cx20810`） | 原厂内核字符串，暂不做 |
-| WiFi/BT | AP6210（2.4 GHz；原厂用 `bcmdhd.ko`，属 Broadcom 系） | 原厂 init 脚本；具体芯片型号与固件/nvram 待解出 |
-| 按键/灯 | 原厂有 `sunxi-keyboard.ko`、`/dev/power_led`、`i2c_operator_device` | 待解出引脚 |
+| 内存 | 512 MB DDR3（U-Boot DRAM 456 MHz 可跑；原厂 sys_config `dram_clk=504`、`dram_type=3`） | U-Boot 已验证；主线 dmesg 待复核 |
+| 存储 | eMMC 3,959,422,976 B（7,733,248×512 B 扇区），mmc dev 1；引脚 SDC2：CLK PC05、CMD PC06、D0–D7 PC08–PC15（AF3），RST PC16 | 已验证 |
+| PMIC | AXP223（RSB，PL00 SCK / PL01 SDA；原厂 `[pmu1_para]` 写 `pmu_twi_id=1 addr=52` 属旧式配置）；DCDC1 3.0 V 供 eMMC，DCDC2 1.1 V，DCDC3 1.2 V，ALDO2 2.5 V，ALDO3 3.0 V，DLDO4 3.3 V | U-Boot DTS + diag 已验证；sys_config.h 值见 §4.2 |
+| 音频 | R16 I2S0（PB04 BCLK / PB05 LRCK / PB06 DOUT0，PB07 DIN，AF2，SoC 主模式，无 MCLK；16-bit/32-bit 帧）→ TAS5731M（I²C 0x1b，驱动只在 i2c-0 上 probe；PA 控制脚 PH09）→ 5 个喇叭 | sys_config + `i2c_tipa` 反汇编确认（§4.3） |
+| WiFi/BT | AP6210（BCM43362 SDIO + BCM20710 BT）；SDIO 走 SDC1/mmc1：CLK PG00、CMD PG01、D0–D3 PG02–PG05（AF2，4-bit）；`wl_regon`=PL06、`wl_host_wake`=PL07、`bt_regon`=PL08、`bt_host_wake`=PL09、`bt_wake`=PL10；BT UART1 PG06–PG09；WiFi 供电 AXP `dldo1`（+`dldo2` 为 ext1） | sys_config 确认；主线 brcmfmac 待验证 |
+| 按键/灯 | 原厂有 `sunxi-keyboard.ko`（LRADC 按键）、`/dev/power_led`、`leds-sunxi.ko`（`red_led`/`green_led`/`blue_led`）；**引脚/通道未在 sys_config 中**，待从模块反汇编或上机探测 | 未解出 |
+| 其他接口 | TWI0 = PH02/PH03（AF2），TWI1 = PH04/PH05（AF2），TWI2 = PE12/PE13（AF3，`/dev/i2c-2` 给用户态）；USB0 OTG（`usbc0`，检测 VBUS 走 AXP，ID 脚 PB00），USB1 Host（VBUS 使能 PH07）；SPI0 PC00–PC03（at25df641，未焊/未用）；LCD LVDS 1280×800（lcd0，非本项目）；`motor_para`/`3g_para`/`nand0_para` 属 EVB 模板残留，无对应器件 | sys_config |
 | 供电/接口 | 15 V 电源；底部 Micro-USB 仅 OTG 数据（不能供电） | 已知 |
 
 ## 3. 已完成的验证与工具链
@@ -89,15 +89,73 @@
   - 原厂内核**内建** `i2c_tipa` 驱动（字符串：`Timothy:detect tipa (%x) on i2c adapter (%d)`、`tipa_set_eq()`、`new speaker`、`[I2S0]`），说明功放挂在 I2C 上、走 I2S0，由 TI PA 驱动控制。
   - `vendor/modules/tipa_reinit.ko`（`init tipa parameters`，引用 `sound/soc/sunxi/i2s0`），系统启动完成后加载做功放参数重初始化。
   - HAL：`lib/hw/audio.primary.polaris.so` + `lib/libcodec_audio.so`，默认 48 kHz 立体声 16-bit；设备节点 `/dev/snd/pcmC0D0p`、`/dev/pa_eq`、`/dev/pa_dev`、`/dev/au_base`。
-  - 功放的 I2C 地址、寄存器初始化序列/ALSA 限制：待反汇编 `i2c_tipa` 或查原厂 `libcodec_audio.so` 再确认（**阶段 0 核心待办**）。
+  - 功放的 I2C 地址、寄存器初始化序列/ALSA 限制：已解出，见 §4.3。
 - **按键/灯**
   - 按键：`sunxi-keyboard.ko`，`usr/keylayout/sunxi-keyboard.kl`（HOME keycode 102、BACK 28、MENU 139、VOL- 115、VOL+ 114）。
   - 灯：`leds-sunxi.ko`，`bin/lights_leds.sh` 显示 `/sys/class/leds/{red,green,blue}_led`；另有 `/dev/power_led`。
   - 原厂固件 `vendor/modules/config.txt`（WiFi 国家码/省电参数）已提取。
-- **板级配置（sys_config/script.bin）**：在引导区（~19.5–20 MiB 的 0x135e000 起，长度 0x9b24）找到 Allwinner 二进制 sys_config 的键表（`product/platform/target`、`wifi_para`、`ap6xxx_wl_regon/host_wake`、`i2s0`、`audio0`、`pa_single_vol/pa_double_used`、`pmu_*` 等 key 及 offset/len/type 描述符），值区需进一步解码；这是获取引脚/GPIO 的直接来源。
-- `/data`（ext4 256 MB）已列出，含原厂运行日志（logcat/tombstones/shared_prefs），可按需用于查 GPIO/驱动加载信息。
+- **板级配置（sys_config/script.bin）**：位于镜像 0x135e000（引导区内），39,716 B，已完整解码，见 §4.2。
 
-**阶段 0 待做**：反汇编/提取 `i2c_tipa` 的 I2C 地址与初始化序列、I2S0 引脚与时钟配置（可从原厂 kernel 3.4 的板级配置/符号与 `tipa_reinit.ko` 入手，必要时读原厂 `/data`）；核实 AP6210 的 SDIO 控制器编号、上电使能 GPIO（WL_REG_ON）与 host-wake GPIO（原厂 `bcmdhd.ko` 的 `rfkill`/`ap6xxx` 配置或板级 sys_config）；整理出可直接写进主线 DTS 的参数清单。
+### 4.2 板级配置 sys_config 解码结果
+
+- **位置/格式**：镜像 0x135e000 起 0x9b24 字节，header `4b 00 00 00 24 9b 00 00 01 00 00 00 02 00 00 00` = 75 sections / filesize 39716 / version 1.2。这是全志旧版 `script_bin` v1.2 布局：section 表 40 B/项（name[32] + len + offset），entry 40 B/项（name[32] + offset + pattern），offset 以 32-bit word 计，`pattern=(type<<16)|words`，type 1=单 word、2=字节串/字符串、4=GPIO 6 word（port, num, mul, pull, drv, data）、5=空/未知。仓库自带的 `sunxi-fexc` 解析此 blob 会报 `invalid section offset: 754`（版本不同），已自写解码器 `.work/parse_sysconfig.py` → `.work/a1-analyze/sys_config.fex`（902 行）。
+- **时钟/供电**：`dcdc1=3000 dcdc2=1100 dcdc3=1200 dcdc5=1500 aldo2=2500 aldo3=3000 dldo4=3300`；`pll3=297 pll4=300 pll6=600 pll8=408 pll9=480 pll10=297 apb2=60`；DRAM `dram_clk=504 type=3`；`dvfs_table` 最高 1200 MHz LV3=1320 mV；`[pmu1_para]` `pmu_twi_id=1 addr=52` 是旧式模板值，实际 PMIC 走 RSB（`[s_rsb0] PL00/PL01 AF2`）。
+- **I2C/UART/SPI**：`[twi_para] twi_port=2`（PE12/PE13）；`[twi0]` PH02/PH03 AF2，`[twi1]` PH04/PH05 AF2，`[twi2]` PE12/PE13 AF3，三者 `twi_used=1`；`[uart0] uart_used=0`（调试口 PF02/PF04），`[uart1]` PG06–PG09 AF2（BT，`[bt_para] bt_uart_id=1`）；`[spi0]` PC00–PC03 AF3（at25df641，板上未用）。**注意**：`twi_para` 指 TWI2，而功放驱动 `i2c_tipa` 只在 adapter nr=0 上 probe（§4.3）——两者矛盾，上机后用 `i2cdetect` 在两条总线找 0x1b 定论。
+- **MMC/eMMC/SDIO**：eMMC 走 SDC2（`card2_boot_para`/`mmc2_para`）：CLK PC05、CMD PC06、D0–D7 PC08–PC15（AF3，8 线，`sdc_2xmode/sdc_ddrmode=1`，`emmc_rst=PC16`，`sdc_power_supply=axp22_dcdc1`）；`mmc0_para` 未使用（PF 口）；`mmc1_para` = **WiFi SDIO**（`sdc_isio=1`，4 线）：CLK PG00、CMD PG01、D0–D3 PG02–PG05（AF2）。
+- **WiFi/BT（`[wifi_para]`）**：`wifi_sdc_id=1`、`wifi_mod_sel=2`（AP6xxx）、`wifi_power=axp22_dldo1`、`wifi_power_ext1=axp22_dldo2`；`ap6xxx_wl_regon=PL06`、`wl_host_wake=PL07`（EINT）、`bt_regon=PL08`、`bt_wake=PL10`、`bt_host_wake=PL09`（EINT），均为普通 GPIO 高有效（data=0），`ap6xxx_lpo_use_apclk=1`；`[wakeup_src_para]` 也用 PL07/PL09/PL02。
+- **I2S0（`[i2s0]`）**：`used=1 channel=2 master=4(SoC 主) select=1 audio_format=1 signal_inversion=1 over_sample_rate=256 sample_resolution=16 word_select_size=32 pcm_sync_period=256 msb_lsb_first=0 slot_width=8 frame_width=1`；引脚 **BCLK=PB04、LRCK=PB05、DOUT0=PB06、DIN=PB07（AF2）**，MCLK 未用；`[i2s1]` 也用（PG10–PG13，24-bit，audio_format=3，接另一路 codec/麦克风）。
+- **音频（`[audio0]`）**：`audio_used=1 headphone_direct_used=1 pa_single_vol=62 pa_double_used=0 headphone_vol=59 cap_vol=5`，**`audio_pa_ctrl=PH09`**（普通 GPIO 输出，data=0），`headphone_mute_used=0 aif2_used=0 aif3_used=0 agc_used=0 drc_used=0`，`DAC_VOL_CTRL_SPK=41120`。
+- **USB**：`[usbc0]` `port_type=2`(OTG) `detect_type=1`，ID 脚 PB00，VBUS 检测走 AXP；`[usbc1]` host，VBUS 使能 PH07；`usb_feature vid=0x1f3a mass_storage_id=0x1000 adb_id=0x1001`。
+- **其余**：`[key_detect_en] keyen_flag=1`、`[fel_key] 7/2`；`[motor_para]`/`[3g_para]`/`[nand0_para]`/`[disp_init]/[lcd0_para]`（1280×800 LVDS，PD18–PD27，背光 PH06）/`[csi0]`/`[gsensor]` 等属公版 EVB 模板残留；**没有 `[leds_para]`，也没有按键 section**——灯和按键的 GPIO/LRADC 通道不在 sys_config 里（由 `leds-sunxi.ko`/`sunxi-keyboard.ko` 内部默认或模块参数决定，待反汇编/上机探测）。
+
+### 4.3 功放 TAS5731M 与原厂 `i2c_tipa` 驱动（反汇编 `boot-kernel.bin`，VA = 0xc0008000 + 文件偏移）
+
+- **总线与地址**：`i2c_tipa` probe（`0xc046dd0c`）检查 `client->adapter->nr == 0`（偏移 0x198）且 `client->addr == 0x1b`，否则返回 0x13；成功则把 `client->name` 改为 `"i2c_tipa"`。即 7-bit 地址 **0x1b（TAS5731M ADR 拉高）**，只绑定 **i2c-0**（对应 sys_config 的 TWI0 = PH02/PH03；与 `[twi_para] twi_port=2` 矛盾，见 §4.2）。上机用 `i2cdetect -y 0` / `-y 2` 找 0x1b 确认。
+- **全局状态**：`0xc0b24c10`；`+0xa0` = tipa 的 i2c_client，`+0xa4` 起为 CCU/寄存器映射，`+0x74` i2s0_used、`+0x78/+0x7c` 时钟句柄、`+0x80..+0x9c` 保存的 i2s0 寄存器快照。
+- **I2C 发送**：`tipa_send(client, buf, len)`（`0xc046de64`）直接调 `i2c_master_send`（`0xc03b7574`）并比较返回值与 len，失败打印 `Timothy:send to tipa error, length: %d`。
+- **初始化序列**：`tipa_hw_init`（`0xc046dea8`）先对 I2S/CCU 做软复位，然后 `filp_open("/mnt/private/ULI/factory/snum.txt", O_RDONLY)` 读 16 B，判断第 7 字节（偏移 6）是否为 `'1'`(0x31)：是 → **new speaker** 表，否/打开失败 → **old speaker** 表；逐一发送 62 条后，再发 2 字节 `07 30`（主音量 0 dB）。表格式：**每条 22 字节**，`[0]`=长度 L（2/5/9/13/17/21），`[1..L]`=实际 I2C 写字节（`reg, data...`），其余补 0；new 表数据起始 `0xc09a3c80`（数据 `0xc09a3c81`，62 条到 `0xc09a41d5`），old 表起始 `0xc09a41d7`（数据 `0xc09a41d8`，62 条到 `0xc09a472c`）。两表已导出为 `.work/a1-analyze/tipa-init-{new,old}.txt`。
+- **new 表 62 条完整内容**（每行 `reg data...`）：
+
+```
+00 60 | 07 ff | 1b 00 | 1b c0 | 06 00 | 1a 95 | 0a 22 | 09 2a | 08 2a | 14 48
+13 a0 | 12 60 | 11 b8 | 0e d1 | 20 00 89 77 72 | 10 02 | 0b 00 | 10 02 | 1c 02 | 19 30
+25 01 01 32 45 | 50 0f 70 80 10
+29 00 7a 35 d3 03 0b 94 59 00 7a 35 d3 00 f4 28 98 03 8b 51 4b
+2a 00 83 3f 84 03 16 62 9e 00 6d 01 3f 00 e9 9d 62 03 8f bf 3d
+2b 00 7d 18 89 03 2b 5e 4b 00 66 a9 db 00 d4 a1 b5 03 9c 3d 9b
+2c 00 83 3f 84 03 56 1d 91 00 6d 01 3f 00 a9 e2 6f 03 8f bf 3d
+2d 00 84 bc 08 00 59 2e e5 00 64 4f f7 03 a6 d1 1b 03 96 f4 00
+2e 00 80 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00   (all-pass)
+2f 00 a4 09 3a 03 a2 21 f6 00 25 bd 20 00 2c d7 72 03 e7 40 3e
+58 00 80 00 ... (all-pass)
+59 00 80 00 ... (all-pass)
+5a 00 00 1b 47 00 00 36 8f 00 00 1b 47 00 f5 57 65 03 8a 3b 7c
+5b 00 7f 59 95 03 01 4c d6 00 7f 59 95 00 fe b2 52 03 81 4b fd
+3a 00 00 44 32 00 7f bb cd | 3b 00 00 55 33 00 7f aa c7 | 3c 00 00 02 46 00 7f fd b9
+40 fc ed 5e 10 | 41 03 86 63 94 | 42 00 14 45 69 | 46 00 00 00 03
+39 00 00 00 00 00 00 00 00
+3d 00 00 2d 7a 00 7f d2 84 | 3e 00 00 44 32 00 7f bb cd | 3f 00 00 01 b2 00 7f fe 4a
+43 fd 57 ab 4c | 44 03 88 88 8a | 45 00 0b 88 03 | 46 00 00 00 03
+52 00 80 00 00 00 00 00 00 00 00 00 00
+60 00 00 00 00 00 80 00 00
+56 00 80 00 00
+53 00 80 00 00 00 00 00 00 00 00 00 00 00 80 00 00
+54 00 80 00 00 00 00 00 00 00 00 00 00 00 80 00 00
+57 00 02 00 00
+51 00 80 00 00 00 00 00 00 00 00 00 00
+55 00 80 00 00 00 00 00 00 00 00 00 00
+52 00 80 00 00 00 00 00 00 00 00 00 00
+07 35 | 21 00 00 42 03 | 05 8c | 07 30 | 06 00
+```
+
+- **old 表与 new 表的差异**（其余 34 条完全相同）：`0a/09/08` 为 `1c/1e/1e`；`29/2a/2b/2c/2d/2f/5a/5b` 的 BQ 系数、`3a/3b/3c/40/41/42/3d/3e/3f/43/44/45` 的 DRC 参数不同（`2e/58/59` 在 new 表里被置成全通 `00 80 00…`，old 表有实际系数）。
+- **`tipa_reinit.ko`**：`.init.text` 只调用内建导出的 `tipa_hw_init_append_sn()` 再 `printk("tipa_init.c->tipa_module_exit()\n")`；原厂在 `sys.boot_completed=1` 时 insmod，即**再跑一遍 new speaker 初始化表**（snum.txt 存在时生效）。
+- **`tipa_hw_reinit`**（`0xc046e2e8`）：恢复保存的 i2s0 寄存器后，构造缓冲 `05 50 0f 70 80 XX`（XX=0x10 当参数≠0，否则 0x90），但实际 `i2c_master_send(client, buf, 5)` 只发前 5 字节 `05 50 0f 70 80`（与表项 21 `50 0f 70 80 10` 差一字节，疑似原厂 off-by-one；是否真生效上机看）。表项 21 的 `50 0f 70 80 10` 是 TAS5731M 寄存器 0x50（Bank Switch Control），`0f 70 80 XX` 是切 bank 序列。
+- **`tipa_set_eq(arg)`**（`0xc046e35c`）：发 2 字节 `07 <arg>`（寄存器 0x07 = Master Volume），同时把 arg 缓存到 `0xc09a3a28+0xd03`；名字来自内核字符串 `Timothy:sunxi-i2s0.c->tipa_set_eq(), on_off = %d`。后续实现音量/EQ 时以 TAS5731M 数据手册为准，不必照抄。
+- **驱动侧其他**：`tipa_set_vol`/相关（`0xc046e584` 等）用 i2c 读 1 字节/写寄存器，供 `/dev/pa_dev`、`/dev/pa_eq` 之类的用户态接口或 `tipa_reinit` 调用。
+- **主线方案对应**：W=1（new speaker）时在 rootfs 首次启动后由用户态脚本用 `i2cset -y 0 0x1b` 按表顺序写入（或写一个最小 codec/辅助驱动）；I2S 用 `simple-audio-card` + `allwinner,sun8i-a33` 的 `sun4i-i2s`（I2S0 为 DAI0，PB04–PB07 引脚组），`audio_pa_ctrl` PH09 先拉低/后拉高按时序上下电（原厂 data=0 初值），喇叭保护在阶段 2 调。
+
+**阶段 0 结论**：板级映射已齐（§2 + §4.2 + §4.3）。剩下三个只能上机的确认项：① 功放在 i2c-0 还是 i2c-2；② LED 三色 GPIO；③ 按键 LRADC 通道/键值。它们都不阻塞阶段 1 的 DTS/内核（先按 TWI0 + 预留 TWI2、LED/按键后补）。
 
 ## 5. 路线决策（已定）
 
@@ -111,17 +169,18 @@
 
 ## 6. 阶段计划与验收
 
-### 阶段 0：离线解析原厂固件（进行中）
+### 阶段 0：离线解析原厂固件（已完成）
 
 - [x] 全盘备份与校验
 - [x] FAT16/FAT32 分区列出
 - [x] 定位并解出原厂 boot/recovery 镜像与 ramdisk 文件清单
 - [x] 识别 `/system`、`/data` 为 ext4 及原厂 Android 4.4.2 / Linux 3.4.39
 - [x] 解出 `/system` 关键文件：bcmdhd.ko、fw_bcm40181a2*.bin、nvram_ap6210.txt、bcm20710a1.hcd、tipa_reinit.ko、audio HAL、按键/灯信息
-- [ ] 反汇编 `i2c_tipa` / 查原厂配置：功放 I2C 地址、初始化序列、I2S0 引脚/时钟
-- [ ] 确认 AP6210 SDIO 控制器、WL_REG_ON / host-wake GPIO（原厂 sys_config）
-- [ ] 提炼硬件映射表（引脚、I2C 地址、GPIO、电源时序）
-- 验收：得到可直接写进主线 DTS 的板级参数清单与 WiFi 固件文件。
+- [x] 反汇编 `i2c_tipa` + 解码 sys_config：功放 I2C 地址 0x1b、62 条初始化表（new/old）、I2S0 引脚/时钟、PA 控制脚 PH09
+- [x] 确认 AP6210 SDIO 控制器（SDC1/pg 口）、WL_REG_ON PL06 / host-wake PL07、BT 脚、供电 DLDO1
+- [x] 提炼硬件映射表（§2 + §4.2 + §4.3）
+- [ ] 上机待确认（不阻塞阶段 1）：PA 在 i2c-0 还是 i2c-2；LED GPIO；LRADC 按键通道
+- 验收：得到可直接写进主线 DTS 的板级参数清单与 WiFi 固件文件（已满足）。
 
 ### 阶段 1：首个可调试的 Linux 镜像（待开始）
 
@@ -160,7 +219,10 @@
 | `a1/read-diag.cmd` / `a1/read-diag.py` | 管理员运行：读取 diag 8 MiB 盘并保存 `backups/a1-diag.txt` |
 | `a1/inspect-emmc.py` | 解析备份的 MBR/eGON 信息 |
 | `backups/a1-20270101-162619/` | 原厂 eMMC 全盘镜像 + backup.json + inspect.txt（不入 git） |
-| `.work/a1-analyze/` | 从备份抽出的原厂 boot/recovery kernel 与 ramdisk（临时，不入 git） |
+| `.work/a1-analyze/` | 从备份抽出的原厂 boot/recovery kernel 与 ramdisk、sys_config 解码结果、PA 初始化表（临时，不入 git） |
+| `.work/parse_sysconfig.py` | 自写 script_bin v1.2 解码器（`.work/a1-analyze/sys_config.fex`） |
+| `.work/disasm_a1.py` | 带字符串注解的 ARM 反汇编器：`python disasm_a1.py <文件偏移hex> <结束偏移hex>`（文件偏移 = VA − 0xc0008000） |
+| `.work/fatls.py` / `.work/ext4ls.py` | 离线列 FAT/ext4 分区内容的工具 |
 | `.github/workflows/build-a1-uboot.yml` | U-Boot CI（产物分支 `a1-uboot-out`） |
 
 常用操作（需用户配合）：
@@ -171,8 +233,10 @@
 
 ## 8. 风险与待验证清单
 
-- [ ] TAS5731M 的 I2C 初始化序列/寄存器与驱动方案（最大不确定点）
-- [ ] AP6210 具体型号（BCM43362/其它）、SDIO 总线与 WiFi 使能 GPIO、固件与 nvram 来源（从 `/system` 提取）
+- [x] ~~TAS5731M 的 I2C 初始化序列/寄存器与驱动方案~~ → 已解出（0x1b、new/old 表 62 条、I2S0 PB04–PB06、PH09）；主线用用户态 i2cset 或最小驱动
+- [ ] 功放所在 I2C 总线矛盾：`i2c_tipa` 只 probe i2c-0（TWI0 PH02/PH03），sys_config `twi_para` 写 TWI2（PE12/PE13）——上机 `i2cdetect` 定论
+- [ ] AP6210 主线 `brcmfmac`：原厂 fw_bcm40181a2.bin 改名为 `brcmfmac43362-sdio.bin`、nvram 清理末尾 HTML 后作 `.txt`，需实机验证能否起卡；SDIO 引脚 PG00–PG05、WL_REG_ON PL06
+- [ ] LED 三色 GPIO 与 LRADC 按键通道/键值不在 sys_config，待上机或用模块反汇编补
 - [ ] 原厂 MBR 异常项与超盘尾声明值不影响我们的新布局（计划重写分区表）
 - [ ] 写回 eMMC 的恢复脚本尚未实现/演练；实现时保持"写使能固件仅在管理员脚本中短时使用"
 - [ ] eMMC HS 52MHz 不稳定，主线内核需限制在 legacy/25 MHz 或验证更稳模式
@@ -190,3 +254,4 @@
 
 - 2027-01-01：建立本文档；记录备份完成（sha256 `6662b3ab…`）、原厂分区/Android 4.x/Linux 3.4.39 初判、路线与阶段计划。
 - 2027-01-01：完成 `/system` ext4 初步解包（自写 `.work/ext4ls.py`）：确认 AP6210=BCM43362+BCM20710 及固件/nvram、TI PA（`i2c_tipa`） 音频架构、按键/灯信息；提取文件位于 `.work/a1-analyze/system/`。下一步：反汇编 `i2c_tipa` 拿功放初始序列与引脚。
+- 2027-01-01：阶段 0 完成——解码原厂 sys_config（`.work/parse_sysconfig.py`），反汇编 `i2c_tipa` 得到 PA 地址 0x1b、62 条 new/old 初始化表（`.work/a1-analyze/tipa-init-*.txt`）、I2S0/PA/AP6210 全部引脚与供电；更新 §2/§4.2/§4.3/§6/§8。待上机确认项 3 个（PA 总线、LED GPIO、LRADC 键值）。下一步进入阶段 1：主线 DTS + Buildroot 镜像。
