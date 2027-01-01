@@ -206,6 +206,14 @@ CI 构建结果（commit `f8cca1b`，产物 `a1-linux-out` @ `74ce6a15`，已提
 - 上机前已知的不确定项（都属于"启动后看日志再修"级别）：① USB PHY 的 VBUS 检测未接 AXP `usb_power_supply`，依赖 sun4i-usb-phy 的 fallback 上报；若 gadget 不枚举，先在 DTS 打开 `&usb_power_supply` 并给 `&usbphy` 加 `usb0_vbus_power-supply`。② `bootargs` 用 U-Boot 默认（可能仍是 `console=ttyS0,115200`，不影响 getty 在 ttyGS0；需要的话在 `a1_linux_defconfig` 固化 `console=tty0` 等）。③ RNDIS 若 DHCP 没起来：Windows 侧手动给该网卡设静态 IP 192.168.7.1/255.255.255.0 即可 `ssh root@192.168.7.2`。④ 设备端 IP 配置依赖 busybox `ip`（已确认 `CONFIG_IP=y`），失败会退回 `ifconfig`。
 - 首轮上机操作：设备断电 → 进 FEL 后回复"已进入" → 管理员运行 `a1\fel-linux.cmd` → 等上传（约 30–90 s）并启动（约 30 s），看设备管理器新增的 COM 口（"Dingdong A1 Gadget"）与 RNDIS 网卡；串口按回车登录 `root` / `a1`，采集 `dmesg`、`ls -l /dev/mmcblk*`、`cat /proc/partitions`、`cat /sys/kernel/debug/regulator/regulator_summary`、`i2cdetect -y 0`、`i2cdetect -y 2` 回贴。
 
+首次上机调试记录（FEL 启动，2027-01-01）：
+- **bootz 的 raw initrd 必须带 size**：U-Boot v2025.10 `select_ramdisk()`（`boot/image-board.c`）对裸 initrd 要求 `<addr>:<size>` 十六进制格式，否则打印 `Wrong Ramdisk Image Format` 并让 `bootz` 返回失败（回落到 U-Boot 提示符）；另 `CONFIG_SUPPORT_RAW_INITRD=y`、LMB 与 FDT/重叠检查均通过。rootfs 大小每次构建都变，所以 CI 先建 rootfs，再把 `0x%x` 大小 sed 注入 `configs/a1_linux_defconfig` 的 `bootcmd`（`bootz 0x42000000 0x43000000:<size> 0x44000000`），并断言注入成功、U-Boot 晚于 rootfs 构建（`07edd6f`）。用 `|| ums 0 mmc 1` 作为 bootz 失败的可见标记（`5bfff86`、`77fb190`）。
+- **USB 调试控制台**：内核配置 `CONFIG_USB_G_SERIAL=y` + `CONFIG_U_SERIAL_CONSOLE=y`（legacy g_serial 启动时绑定唯一 UDC 并注册 `ttyGS0` 控制台，打印早期内核日志）；U-Boot `BOOTARGS` 固化 `console=ttyGS0,115200 g_serial.use_acm=1 g_serial.use_obex=0 g_serial.idVendor=0x1d6b g_serial.idProduct=0x0104 usbcore.autosuspend=-1`。g_serial 占用 UDC 后 configfs 复合 gadget 无法绑定（`UDC core: g1: couldn't find an available UDC or it's busy`），所以 `S40usbgadget` 发现 `/sys/class/tty/ttyGS0` 存在就直接退出（`71ab2c9`）；RNDIS/SSH 暂不可用，调试走 COM 口。
+- **上机验证到的启动链**：CPU `[410fc075]` rev5、512 MB RAM、4 核 SMP、PSCI v0.1、`Machine model: Dingdong A1 (LLSS-A001)`、initramfs 解包、Buildroot rcS、`a1 login:` 在 ttyGS0、dropbear 启动。`S41heartbeat` 每 2 s 往 `/dev/console` 打 `[hb uptime=…]`，确认用户态存活（`71ab2c9`）。
+- **Windows 抓串口**：设备在 COM 口出现前约 1–2 s 才枚举（VID_1d6b:0104，"USB 串行设备"），COM 号每次可能变；`.work/capture-com.ps1` 每 150 ms 轮询 `Win32_PnPEntity` 发现端口即打开（需 DtrEnable/RtsEnable），并在 `sunxi-fel` 上传前启动。
+- **30 s 后 USB 断连的根因（已定位并修复）**：内核 regulator 延迟清理在 init 后 30 s 关闭无消费者的开机默认开启电源轨，日志 `[30.555380] dc1sw: disabling`、`[30.556094] dc5ldo: disabling`，随后 USB 端口立刻被关闭；`dc1sw: disabling` 后系统仍能发出 `dc5ldo` 那条日志，说明 DC1SW 无碍，**凶手是 DC5LDO**（A33 上是 VDD_CPUS，PMIC 上电默认开启、原厂 `power_sply` 从不关闭它；参考板 A33-OlinuXino 也把 `reg_dc5ldo` 标 `always-on` 作 `vdd-cpus`），关闭瞬间 CPU 停摆。修复：`a1/linux/sun8i-a33-a1.dts` 给 `&reg_dc5ldo` 加 `regulator-always-on`（`cce0bd2`）；`dc1sw`（原厂 `lcd_power`，本板无 LCD）故意保持关闭。
+- 本轮相关 commit：`77fb190`、`5bfff86`、`07edd6f`、`71ab2c9`、`cce0bd2`。
+
 ### 阶段 2：音频与 WiFi 打通（待开始）
 
 - I2S + TAS5731M 初始化，播放测试音；调音量/静音/上下电防噗声
