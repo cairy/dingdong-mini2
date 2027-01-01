@@ -336,10 +336,25 @@ index 0000000..fa8160d
 +# CONFIG_TOOLS_MKEFICAPSULE is not set
 +CONFIG_BOOTCOMMAND="ums 0 mmc 0 || ums 0 diag 0"
 diff --git a/drivers/usb/gadget/f_mass_storage.c b/drivers/usb/gadget/f_mass_storage.c
-index 71dc58d..fe4f71d 100644
+index 71dc58d..870b861 100644
 --- a/drivers/usb/gadget/f_mass_storage.c
 +++ b/drivers/usb/gadget/f_mass_storage.c
-@@ -2488,6 +2488,8 @@ static struct fsg_common *fsg_common_init(struct fsg_common *common,
+@@ -1323,7 +1323,13 @@ static int do_start_stop(struct fsg_common *common)
+ 		return -EINVAL;
+ 	}
+ 
+-	common->eject = 1;
++	/*
++	 * A1 backup build: Windows sends START STOP UNIT right after disk
++	 * enumeration. Upstream sets common->eject here, which makes
++	 * sleep_thread() abort with -EPIPE and unregisters the gadget a few
++	 * seconds after the disk appears. Accept the command without eject.
++	 */
++	(void)curlun;
+ 
+ 	return 0;
+ }
+@@ -2488,6 +2494,8 @@ static struct fsg_common *fsg_common_init(struct fsg_common *common,
  
  	for (i = 0; i < nluns; i++) {
  		common->luns[i].removable = 1;
