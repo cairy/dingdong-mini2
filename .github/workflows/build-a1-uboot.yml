@@ -49,7 +49,7 @@ jobs:
           set -euo pipefail
           SRC="$PWD/.work/uboot-src"
           mkdir -p out
-          for cfg in a1_backup_defconfig a1_backup_456_defconfig a1_backup_528_defconfig Bananapi_m2m_defconfig; do
+          for cfg in a1_backup_defconfig a1_backup_456_defconfig a1_backup_528_defconfig; do
             name="${cfg%_defconfig}"
             echo "=== building $name ==="
             make -C "$SRC" O="$PWD/.work/build-$name" CROSS_COMPILE=arm-linux-gnueabihf- "$cfg" > /dev/null
