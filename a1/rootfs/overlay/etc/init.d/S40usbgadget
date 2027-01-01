@@ -1,0 +1,61 @@
+#!/bin/sh
+# USB composite gadget (configfs): CDC ACM (ttyGS0) + RNDIS (usb0)
+# Windows 10/11 bind usbser.sys and the built-in RNDIS driver automatically.
+
+CFG=/sys/kernel/config
+G=$CFG/usb_gadget/g1
+
+mount -t configfs none "$CFG" 2>/dev/null
+
+if [ -d "$G" ]; then
+	echo "" > "$G/UDC" 2>/dev/null
+fi
+
+mkdir -p "$G"
+cd "$G" || exit 1
+
+echo 0x1d6b > idVendor
+echo 0x0104 > idProduct
+echo 0x0100 > bcdDevice
+echo 0x0200 > bcdUSB
+
+mkdir -p strings/0x409
+echo "Dingdong" > strings/0x409/manufacturer
+echo "Dingdong A1 Gadget" > strings/0x409/product
+echo "a1-0001" > strings/0x409/serialnumber
+
+mkdir -p configs/c.1/strings/0x409
+echo "acm+rndis" > configs/c.1/strings/0x409/configuration
+echo 250 > configs/c.1/MaxPower
+
+mkdir -p functions/acm.usb0
+mkdir -p functions/rndis.usb0
+echo 02:00:00:00:00:01 > functions/rndis.usb0/dev_addr
+echo 02:00:00:00:00:02 > functions/rndis.usb0/host_addr
+
+ln -s functions/acm.usb0 configs/c.1/ 2>/dev/null
+ln -s functions/rndis.usb0 configs/c.1/ 2>/dev/null
+
+# Microsoft OS descriptors so Windows auto-binds RNDIS
+echo 1 > os_desc/use
+echo 0xcd > os_desc/b_vendor_code
+echo MSFT100 > os_desc/qw_sign
+ln -s configs/c.1 os_desc 2>/dev/null
+
+UDC=$(ls /sys/class/udc 2>/dev/null | head -n 1)
+if [ -n "$UDC" ]; then
+	echo "$UDC" > UDC
+fi
+
+# Network side of RNDIS: 192.168.7.2/24, DHCP 192.168.7.10-20
+if command -v ip >/dev/null 2>&1; then
+	ip link set usb0 up 2>/dev/null
+	ip addr add 192.168.7.2/24 dev usb0 2>/dev/null
+else
+	ifconfig usb0 192.168.7.2 netmask 255.255.255.0 up 2>/dev/null
+fi
+mkdir -p /var/lib/misc
+if command -v udhcpd >/dev/null 2>&1; then
+	(udhcpd /etc/udhcpd.conf &)
+fi
+exit 0

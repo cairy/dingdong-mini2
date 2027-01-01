@@ -372,3 +372,25 @@ index 71dc58d..870b861 100644
  
  		rc = fsg_lun_open(&common->luns[i], ums[i].num_sectors, ums->block_dev.blksz, "");
  		if (rc)
+diff --git a/configs/a1_linux_defconfig b/configs/a1_linux_defconfig
+new file mode 100644
+index 0000000..1111111
+--- /dev/null
++++ b/configs/a1_linux_defconfig
+@@ -0,0 +1,16 @@
++CONFIG_ARM=y
++CONFIG_ARCH_SUNXI=y
++CONFIG_DEFAULT_DEVICE_TREE="sun8i-a33-a1"
++CONFIG_SPL=y
++CONFIG_MACH_SUN8I_A33=y
++CONFIG_DRAM_CLK=456
++CONFIG_DRAM_ZQ=15291
++CONFIG_MMC_SUNXI_SLOT_EXTRA=2
++# CONFIG_VIDEO_SUNXI is not set
++# CONFIG_SYS_MALLOC_CLEAR_ON_INIT is not set
++CONFIG_BOOTDELAY=-2
++CONFIG_LMB=y
++CONFIG_CMD_BOOTZ=y
++CONFIG_REGULATOR_AXP=y
++# CONFIG_TOOLS_MKEFICAPSULE is not set
++CONFIG_BOOTCOMMAND="bootz 0x42000000 0x43000000 0x44000000"

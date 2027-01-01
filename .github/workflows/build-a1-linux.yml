@@ -1,0 +1,129 @@
+name: Build A1 (Allwinner R16/A33) mainline Linux boot image
+
+on:
+  push:
+    branches: [ a1-uboot-build ]
+    paths:
+      - 'a1/linux/**'
+      - 'a1/rootfs/**'
+      - 'a1/uboot/**'
+      - 'a1/fel-linux.cmd'
+      - '.github/workflows/build-a1-linux.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: a1-linux-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  UBOOT_SHA: e50b1e8715011def8aff1588081a2649a2c6cd47
+  UBOOT_REPO: https://github.com/u-boot/u-boot.git
+  LINUX_VERSION: 6.12.98
+  BUILDROOT_VERSION: 2026.02.3
+
+jobs:
+  build:
+    name: Build A1 Linux image
+    runs-on: ubuntu-22.04
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install build dependencies
+        env:
+          DEBIAN_FRONTEND: noninteractive
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential gcc-arm-linux-gnueabihf bison flex \
+            libssl-dev libncurses-dev bc cpio rsync wget xz-utils \
+            python3-pyelftools python3-setuptools device-tree-compiler \
+            file patch
+
+      - name: Build U-Boot (a1_linux_defconfig)
+        run: |
+          set -euo pipefail
+          mkdir -p out/logs .work
+          git init -q .work/uboot-src
+          git -C .work/uboot-src remote add origin "$UBOOT_REPO"
+          git -C .work/uboot-src fetch -q --depth 1 origin "$UBOOT_SHA"
+          git -C .work/uboot-src checkout -q FETCH_HEAD
+          git -C .work/uboot-src apply "$GITHUB_WORKSPACE/a1/uboot/sunxi-a1-uboot.patch"
+          make -C .work/uboot-src O="$PWD/.work/build-a1_linux" CROSS_COMPILE=arm-linux-gnueabihf- a1_linux_defconfig > /dev/null
+          make -C .work/uboot-src O="$PWD/.work/build-a1_linux" CROSS_COMPILE=arm-linux-gnueabihf- -j"$(nproc)" > .work/build-a1_linux.log 2>&1 || { tail -80 .work/build-a1_linux.log; exit 1; }
+          cp .work/build-a1_linux/u-boot-sunxi-with-spl.bin out/u-boot-a1_linux.bin
+          cp .work/build-a1_linux/.config out/config-a1_linux.txt
+          grep -E '^CONFIG_(BOOTCOMMAND|CMD_BOOTZ|LMB|DRAM_CLK|DRAM_ZQ|MACH_SUN8I_A33)=' out/config-a1_linux.txt || true
+          grep -q '^CONFIG_CMD_BOOTZ=y' out/config-a1_linux.txt
+          python3 a1/uboot/check-spl-size.py out/u-boot-a1_linux.bin
+          sha256sum out/u-boot-a1_linux.bin > out/u-boot-a1_linux.bin.sha256
+          cp .work/build-a1_linux.log out/logs/
+
+      - name: Build Linux kernel and DTB
+        run: |
+          set -euo pipefail
+          mkdir -p .work out/logs
+          wget -q -O .work/linux.tar.xz "https://cdn.kernel.org/pub/linux/kernel/v6.x/linux-${LINUX_VERSION}.tar.xz"
+          tar -C .work -xf .work/linux.tar.xz
+          LINUX="$PWD/.work/linux-${LINUX_VERSION}"
+          cp a1/linux/sun8i-a33-a1.dts "$LINUX/arch/arm/boot/dts/allwinner/"
+          echo 'dtb-$(CONFIG_MACH_SUN8I) += sun8i-a33-a1.dtb' >> "$LINUX/arch/arm/boot/dts/allwinner/Makefile"
+          export ARCH=arm CROSS_COMPILE=arm-linux-gnueabihf-
+          KBUILD="$PWD/.work/kbuild"
+          make -C "$LINUX" O="$KBUILD" sunxi_defconfig
+          "$LINUX/scripts/kconfig/merge_config.sh" -m -O "$KBUILD" a1/linux/a1.config
+          make -C "$LINUX" O="$KBUILD" olddefconfig
+          cp "$KBUILD/.config" out/config-linux.txt
+          for sym in CONFIG_CONFIGFS_FS CONFIG_USB_CONFIGFS CONFIG_USB_CONFIGFS_ACM CONFIG_USB_CONFIGFS_RNDIS CONFIG_DEVTMPFS CONFIG_DEVTMPFS_MOUNT CONFIG_MMC_SUNXI CONFIG_MFD_AXP20X_RSB CONFIG_REGULATOR_AXP20X CONFIG_USB_MUSB_SUNXI CONFIG_USB_GADGET; do
+            grep -q "^${sym}=y" "$KBUILD/.config" || { echo "missing ${sym}=y"; exit 1; }
+          done
+          if ! grep -q '^CONFIG_USB_MUSB_GADGET=y' "$KBUILD/.config" && ! grep -q '^CONFIG_USB_MUSB_DUAL_ROLE=y' "$KBUILD/.config"; then
+            echo "USB MUSB gadget mode not enabled"; exit 1
+          fi
+          make -C "$LINUX" O="$KBUILD" -j"$(nproc)" zImage dtbs > .work/linux-build.log 2>&1 || { tail -80 .work/linux-build.log; exit 1; }
+          cp "$KBUILD/arch/arm/boot/zImage" out/zImage
+          cp "$KBUILD/arch/arm/boot/dts/allwinner/sun8i-a33-a1.dtb" out/sun8i-a33-a1.dtb
+          ls -l out/zImage out/sun8i-a33-a1.dtb
+          sha256sum out/zImage out/sun8i-a33-a1.dtb > out/kernel.sha256
+          cp .work/linux-build.log out/logs/
+
+      - name: Build Buildroot rootfs (initramfs)
+        run: |
+          set -euo pipefail
+          mkdir -p .work out/logs
+          wget -q -O .work/buildroot.tar.gz "https://buildroot.org/downloads/buildroot-${BUILDROOT_VERSION}.tar.gz"
+          tar -C .work -xf .work/buildroot.tar.gz
+          BR="$PWD/.work/buildroot-${BUILDROOT_VERSION}"
+          mkdir -p "$BR/board/a1"
+          cp -a a1/rootfs/overlay "$BR/board/a1/overlay"
+          cp a1/rootfs/a1_defconfig "$BR/configs/a1_defconfig"
+          make -C "$BR" a1_defconfig
+          grep -q '^BR2_ROOTFS_OVERLAY="board/a1/overlay"' "$BR/.config" || { echo "overlay not set"; exit 1; }
+          make -C "$BR" -j"$(nproc)" > .work/buildroot-build.log 2>&1 || { tail -100 .work/buildroot-build.log; exit 1; }
+          cp "$BR/output/images/rootfs.cpio.gz" out/rootfs.cpio.gz
+          ls -l out/rootfs.cpio.gz
+          sha256sum out/rootfs.cpio.gz > out/rootfs.sha256
+          cp "$BR/.config" out/config-buildroot.txt
+          cp .work/buildroot-build.log out/logs/
+
+      - name: Publish binaries and logs to a1-linux-out branch
+        if: always()
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          mkdir -p out/logs
+          echo "${GITHUB_SHA} ${GITHUB_JOB}" > out/build-info.txt
+          cp a1/fel-linux.cmd out/fel-linux.cmd
+          cp .work/build-a1_linux.log .work/linux-build.log .work/buildroot-build.log out/logs/ 2>/dev/null || true
+          cd out
+          git init -q
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "A1 Linux build from ${GITHUB_SHA}"
+          git push --force "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/a1-linux-out

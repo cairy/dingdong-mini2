@@ -1,6 +1,6 @@
 # 叮咚 A1（LLSS-A001）AirPlay 2 改造项目笔记
 
-状态总览（2027-01-01）：eMMC 全盘备份完成并校验通过；阶段 0（原厂固件离线解析）完成——板级引脚/供电、TAS5731M 功放地址与初始化表、AP6210 WiFi 引脚与固件已全部解出；下一步是阶段 1：主线 DTS + Buildroot 首次启动镜像（只剩 PA 总线、LED GPIO、LRADC 键值留待上机确认）。
+状态总览（2027-01-01）：eMMC 全盘备份完成并校验通过；阶段 0（原厂固件离线解析）完成；阶段 1 的首版文件已提交并由 CI（`.github/workflows/build-a1-linux.yml`）构建主线 U-Boot + Linux 6.12 + Buildroot initramfs，产物在 `a1-linux-out` 分支，待上机验证 FEL→Linux 首次启动（只剩 PA 总线、LED GPIO、LRADC 键值留待上机确认）。
 
 ## 1. 目标与需求
 
@@ -182,13 +182,22 @@
 - [ ] 上机待确认（不阻塞阶段 1）：PA 在 i2c-0 还是 i2c-2；LED GPIO；LRADC 按键通道
 - 验收：得到可直接写进主线 DTS 的板级参数清单与 WiFi 固件文件（已满足）。
 
-### 阶段 1：首个可调试的 Linux 镜像（待开始）
+### 阶段 1：首个可调试的 Linux 镜像（文件已写完，待 CI 构建 + 上机验证）
 
 - 写 `sun8i-a33-a1.dts`（eMMC、PMIC、USB OTG gadget、按键、LED、I2C、I2S→TAS5731M、SDIO WiFi）
 - Buildroot 最小 rootfs：busybox、g_serial、g_ether/RNDIS、dnsmasq/sshd、alsa-utils、wpa_supplicant
 - CI 构建产物：`Image`、`sun8i-a33-a1.dtb`、rootfs/initramfs、烧写脚本
 - 首次上机：用户在 FEL 下运行脚本；系统启动后通过 USB COM/网口拿到 shell
 - 验收：COM 口看到完整 dmesg；eMMC、PMIC、I2C 总线扫描到 TAS5731M、WiFi SDIO 可识别。
+
+首版实现（Phase 1a，最小启动镜像，先验证启动链路与 USB 调试通道）：
+- DTS `a1/linux/sun8i-a33-a1.dts`：eMMC（mmc2 8-bit，`max-frequency=25000000` 保守值）、AXP223（RSB，`power_sply` 的 7 路电源按原值固定 always-on）、USB OTG 固定 peripheral、I2C0 + I2C2 使能。**未启用** WiFi SDIO（DLDO1/DLDO2 电压未知，留阶段 2）、I2S/功放（阶段 2）、UART0（PB4/PB5 实际是 I2S 引脚，不要占用）。
+- 内核配置片段 `a1/linux/a1.config`（叠加在 `sunxi_defconfig` 上）：`CONFIGFS_FS` + `USB_CONFIGFS` + ACM + RNDIS + `USB_MUSB_GADGET`，关掉 DRM/媒体/声卡/CAN/ATA/SPI/IR/NFS/以太网/USB 主机等无关子系统压缩 zImage。
+- Buildroot `a1/rootfs/a1_defconfig`（2026.02.3，Bootlin armv7-eabihf glibc 外部工具链）：busybox + dropbear + i2c-tools，gzip cpio initramfs；overlay 里 `S10mount`、`S40usbgadget`（configfs 建 ACM `ttyGS0` + RNDIS `usb0`，含 MS OS 描述符让 Windows 自动装驱动；设备 IP 192.168.7.2，busybox udhcpd 分配 192.168.7.10–20）、`/etc/udhcpd.conf`；root 密码 `a1`，getty 在 `ttyGS0`。
+- U-Boot 补丁新增 `a1_linux_defconfig`：DRAM 456、`CMD_BOOTZ`、`LMB`，`bootcmd = bootz 0x42000000 0x43000000 0x44000000`（zImage / rootfs.cpio.gz / dtb）。
+- FEL 启动流程：`a1\fel-linux.cmd`（管理员）→ `sunxi-fel -v -p uboot u-boot-a1_linux.bin write 0x42000000 zImage write 0x43000000 rootfs.cpio.gz write 0x44000000 sun8i-a33-a1.dtb`；sunxi-fel 在退出时才启动 U-Boot（先完成全部 write）。产物从 `a1-linux-out` 分支取到 `vendor/a1/linux/`。
+- Windows 侧：设备枚举为 "Dingdong A1 Gadget"（PID 1d6b:0104，复合设备），出现一个 COM 口（CDC ACM）和一个 RNDIS 网卡；COM 打开回车得到 `a1 login:`（root / a1），`dmesg` 看完整启动日志；网卡拿到 192.168.7.x 后可 `ssh root@192.168.7.2`。
+- 首次启动验收目标：COM 口登录 + dmesg 正常、`mmcblk2` 分区可读、`/sys/kernel/debug/regulator/regulator_summary` 列出 AXP223 各路电压、`i2cdetect -y 0` / `-y 2` 找 0x1b（PA 总线定论）。
 
 ### 阶段 2：音频与 WiFi 打通（待开始）
 
@@ -212,9 +221,14 @@
 
 | 路径 | 用途 |
 | --- | --- |
-| `a1/uboot/sunxi-a1-uboot.patch` | 主线 U-Boot v2025.10 的 A1 补丁（DTS、只读 UMS、diag、bootcmd=`ums 0 mmc 1 \|\| ums 0 diag 0`） |
+| `a1/uboot/sunxi-a1-uboot.patch` | 主线 U-Boot v2025.10 的 A1 补丁（DTS、只读 UMS、diag、`a1_backup*` 和 `a1_linux_defconfig`） |
 | `vendor/a1/uboot/u-boot-a1_backup_456.bin` | 当前 FEL 引导的 U-Boot（DRAM 456 MHz，sha256 `765180b7…`） |
 | `a1/fel-ums.cmd` | 管理员运行：检查 FEL 并启动只读 eMMC UMS |
+| `a1/linux/sun8i-a33-a1.dts` | 主线 Linux 板级 DTS（阶段 1，见 §6） |
+| `a1/linux/a1.config` | 内核配置片段（叠加在 `sunxi_defconfig`） |
+| `a1/rootfs/a1_defconfig` + `a1/rootfs/overlay/` | Buildroot 配置与 rootfs overlay（gadget/DHCP/getty 等） |
+| `a1/fel-linux.cmd` | 管理员运行：FEL 加载 U-Boot + zImage + initramfs + dtb 并从 RAM 启动 Linux（产物在 `vendor/a1/linux/`） |
+| `.github/workflows/build-a1-linux.yml` | Linux 镜像 CI（产物分支 `a1-linux-out`） |
 | `a1/emmc-backup.cmd` / `a1/emmc-backup.py` | 管理员运行：整盘读取+校验，输出到 `backups/a1-<stamp>/` |
 | `a1/read-diag.cmd` / `a1/read-diag.py` | 管理员运行：读取 diag 8 MiB 盘并保存 `backups/a1-diag.txt` |
 | `a1/inspect-emmc.py` | 解析备份的 MBR/eGON 信息 |
@@ -255,3 +269,4 @@
 - 2027-01-01：建立本文档；记录备份完成（sha256 `6662b3ab…`）、原厂分区/Android 4.x/Linux 3.4.39 初判、路线与阶段计划。
 - 2027-01-01：完成 `/system` ext4 初步解包（自写 `.work/ext4ls.py`）：确认 AP6210=BCM43362+BCM20710 及固件/nvram、TI PA（`i2c_tipa`） 音频架构、按键/灯信息；提取文件位于 `.work/a1-analyze/system/`。下一步：反汇编 `i2c_tipa` 拿功放初始序列与引脚。
 - 2027-01-01：阶段 0 完成——解码原厂 sys_config（`.work/parse_sysconfig.py`），反汇编 `i2c_tipa` 得到 PA 地址 0x1b、62 条 new/old 初始化表（`.work/a1-analyze/tipa-init-*.txt`）、I2S0/PA/AP6210 全部引脚与供电；更新 §2/§4.2/§4.3/§6/§8。待上机确认项 3 个（PA 总线、LED GPIO、LRADC 键值）。下一步进入阶段 1：主线 DTS + Buildroot 镜像。
+- 2027-01-01：阶段 1 首版文件提交——`a1/linux/sun8i-a33-a1.dts` + `a1.config`、Buildroot `a1/rootfs/`（a1_defconfig + overlay：configfs ACM/RNDIS gadget、udhcpd、getty ttyGS0）、U-Boot 补丁新增 `a1_linux_defconfig`（bootcmd `bootz 0x42000000 0x43000000 0x44000000`）、`a1/fel-linux.cmd`、CI `.github/workflows/build-a1-linux.yml`（产物分支 `a1-linux-out`）。WiFi/I2S/功放留待阶段 2。
