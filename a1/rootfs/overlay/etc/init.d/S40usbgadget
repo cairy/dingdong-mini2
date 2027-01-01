@@ -2,6 +2,12 @@
 # USB composite gadget (configfs): CDC ACM (ttyGS0) + RNDIS (usb0)
 # Windows 10/11 bind usbser.sys and the built-in RNDIS driver automatically.
 
+# If the kernel already exposes the legacy g_serial console on ttyGS0 it owns
+# the only UDC; a configfs bind would fail with EBUSY, so keep that console.
+if [ -e /sys/class/tty/ttyGS0 ]; then
+	exit 0
+fi
+
 CFG=/sys/kernel/config
 G=$CFG/usb_gadget/g1
 

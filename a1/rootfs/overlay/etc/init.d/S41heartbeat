@@ -1,0 +1,14 @@
+#!/bin/sh
+# Debug heartbeat on the USB console: timestamps liveness and keeps the USB
+# link busy so host-side idle/suspend effects cannot masquerade as a crash.
+
+if [ -e /dev/console ]; then
+	(
+		while true; do
+			up=$(cut -d' ' -f1 /proc/uptime 2>/dev/null)
+			echo "[hb uptime=${up}]"
+			sleep 2
+		done
+	) > /dev/console 2>&1 &
+fi
+exit 0
