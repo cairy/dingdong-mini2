@@ -73,11 +73,30 @@
 | FAT32 资源盘 | LBA 3350528（0x66400000） | label `Vbox`，TTS/唤醒词 `ivw/*.jet`、铃声 mp3、`res.zip` 等（BPB 声明 3,891,200 扇区） | 已列出 |
 
 - MBR（有 55AA）三项：part1 type 0x0b start 3,350,528 len 4,481,024（声明值超过盘尾，实际按 FAT32 BPB 为准）；part2 type 0x06 start 73,728 len 65,536；part3 type 0x05 start 1 len 3,211,264（异常项）。
-- 原厂系统是 **Android 4.x 风格 + Linux 3.4.39（gcc 编译，sun8iw5p1）**，ramdisk 里是 `init.sun8i.rc`、`adbd`、`healthd`、`nand.ko` 等。
+- 原厂系统是 **Android 4.4.2 + Linux 3.4.39（sun8iw5p1，astar_evb / polaris，exdroid4.4.2_r2-a33-v2.1，构建 2018-03-05）**，ramdisk 里是 `init.sun8i.rc`、`adbd`、`healthd`、`nand.ko` 等。
 - 原厂 init 证据：WiFi 用 `bcmdhd.ko` + `wpa_supplicant`；音频/功放在 `on property:sys.boot_completed=1` 时 `insmod /system/vendor/modules/tipa_reinit.ko`；设备节点有 `/dev/snd/pcmC0D0p`、`/dev/i2c-2`、`/dev/pa_eq`、`/dev/pa_dev`、`/dev/power_led`、`/dev/ivw_key`。
 - 原厂 kernel 里可见 `ap6210`、`sunxi-i2s`、`i2c_cx20810`、`ivw_key_*` 等符号；**未见 `tas5731` 直接字样**，功放初始化可能在 `tipa*`/用户态。
 
-**阶段 0 待做**：写一个最小 ext4 只读解析器（或找 ext4 工具）解出 `/system`（重点 `vendor/modules/*.ko`、`etc/wifi`、`firmware`、`bin`/`lib` 里的音频初始化脚本、`build.prop`、`fstab.sun8i`）和 `/data`（wifi 配置、私有分区数据），并解出 kernel 里可能的 DTB/配置；整理出 I2S/I2C 引脚、TAS5731M 地址与初始化序列、AP6210 GPIO/固件文件名/nvram。
+### 4.1 `/system` 初步解包结果（`.work/a1-analyze/system/`，未入 git）
+
+- **WiFi/BT（AP6210 = BCM43362 + BCM20710）**
+  - `vendor/modules/bcmdhd.ko`（编译 2017-07-31，含 `delay 100ms for BCM43362`、SDIO alias `v02D0d4330`）
+  - 固件：`fw_bcm40181a2.bin`、`fw_bcm40181a2_apsta.bin`、`fw_bcm40181a2_p2p.bin`
+  - NVRAM：`nvram_ap6210.txt`（boardtype 0x0598，devid 0x4343，macaddr 默认 00:90:4c:07:71:12，含 PA 参数）
+  - 蓝牙固件：`bcm20710a1.hcd`
+  - 主线可用 `brcmfmac`（SDIO ID 0x4330 → `brcmfmac43362-sdio.bin/.txt`；需把原厂 fw/nvram 改名适配并验证，nvram 末尾有无关 HTML 片段需清理）
+- **音频/功放**
+  - 原厂内核**内建** `i2c_tipa` 驱动（字符串：`Timothy:detect tipa (%x) on i2c adapter (%d)`、`tipa_set_eq()`、`new speaker`、`[I2S0]`），说明功放挂在 I2C 上、走 I2S0，由 TI PA 驱动控制。
+  - `vendor/modules/tipa_reinit.ko`（`init tipa parameters`，引用 `sound/soc/sunxi/i2s0`），系统启动完成后加载做功放参数重初始化。
+  - HAL：`lib/hw/audio.primary.polaris.so` + `lib/libcodec_audio.so`，默认 48 kHz 立体声 16-bit；设备节点 `/dev/snd/pcmC0D0p`、`/dev/pa_eq`、`/dev/pa_dev`、`/dev/au_base`。
+  - 功放的 I2C 地址、寄存器初始化序列/ALSA 限制：待反汇编 `i2c_tipa` 或查原厂 `libcodec_audio.so` 再确认（**阶段 0 核心待办**）。
+- **按键/灯**
+  - 按键：`sunxi-keyboard.ko`，`usr/keylayout/sunxi-keyboard.kl`（HOME keycode 102、BACK 28、MENU 139、VOL- 115、VOL+ 114）。
+  - 灯：`leds-sunxi.ko`，`bin/lights_leds.sh` 显示 `/sys/class/leds/{red,green,blue}_led`；另有 `/dev/power_led`。
+  - 原厂固件 `vendor/modules/config.txt`（WiFi 国家码/省电参数）已提取。
+- `/data`（ext4 256 MB）尚未解包，可能有 WiFi 配置、设备私有数据；不阻塞主线方案。
+
+**阶段 0 待做**：反汇编/提取 `i2c_tipa` 的 I2C 地址与初始化序列、I2S0 引脚与时钟配置（可从原厂 kernel 3.4 的板级配置/符号与 `tipa_reinit.ko` 入手，必要时读原厂 `/data`）；核实 AP6210 的 SDIO 控制器编号、上电使能 GPIO（WL_REG_ON）与 host-wake GPIO（原厂 `bcmdhd.ko` 的 `rfkill`/`ap6xxx` 配置或板级 sys_config）；整理出可直接写进主线 DTS 的参数清单。
 
 ## 5. 路线决策（已定）
 
@@ -96,9 +115,11 @@
 - [x] 全盘备份与校验
 - [x] FAT16/FAT32 分区列出
 - [x] 定位并解出原厂 boot/recovery 镜像与 ramdisk 文件清单
-- [x] 识别 `/system`、`/data` 为 ext4 及原厂 Android 4.x / Linux 3.4.39
-- [ ] 解包 `/system`、`/data`：驱动模块、WiFi 固件/nvram、TAS5731M 初始化、按键/灯、fstab 分区表
-- [ ] 提炼硬件映射表（引脚、I2C 地址、GPIO、杜邦/电源时序）
+- [x] 识别 `/system`、`/data` 为 ext4 及原厂 Android 4.4.2 / Linux 3.4.39
+- [x] 解出 `/system` 关键文件：bcmdhd.ko、fw_bcm40181a2*.bin、nvram_ap6210.txt、bcm20710a1.hcd、tipa_reinit.ko、audio HAL、按键/灯信息
+- [ ] 反汇编 `i2c_tipa` / 查原厂配置：功放 I2C 地址、初始化序列、I2S0 引脚/时钟
+- [ ] 确认 AP6210 SDIO 控制器、WL_REG_ON / host-wake GPIO（原厂 sys_config）
+- [ ] 提炼硬件映射表（引脚、I2C 地址、GPIO、电源时序）
 - 验收：得到可直接写进主线 DTS 的板级参数清单与 WiFi 固件文件。
 
 ### 阶段 1：首个可调试的 Linux 镜像（待开始）
@@ -167,3 +188,4 @@
 ## 10. 变更记录
 
 - 2027-01-01：建立本文档；记录备份完成（sha256 `6662b3ab…`）、原厂分区/Android 4.x/Linux 3.4.39 初判、路线与阶段计划。
+- 2027-01-01：完成 `/system` ext4 初步解包（自写 `.work/ext4ls.py`）：确认 AP6210=BCM43362+BCM20710 及固件/nvram、TI PA（`i2c_tipa`） 音频架构、按键/灯信息；提取文件位于 `.work/a1-analyze/system/`。下一步：反汇编 `i2c_tipa` 拿功放初始序列与引脚。
