@@ -17,6 +17,12 @@
 	model = "Dingdong A1 (LLSS-A001)";
 	compatible = "dingdong,a1", "allwinner,sun8i-a33";
 
+	aliases {
+		/* Keep the stock TWI numbering: TWI0 PH2/PH3, TWI2 PE12/PE13 */
+		i2c0 = &i2c0;
+		i2c2 = &i2c2;
+	};
+
 	chosen {
 		/* No exposed UART: the debug shell is on USB gadget serial ttyGS0 */
 	};
@@ -40,8 +46,8 @@
 /*
  * Rails and voltages from the stock [power_sply] section:
  * dcdc1=3000 dcdc2=1100 dcdc3=1200 dcdc5=1500 aldo2=2500 aldo3=3000 dldo4=3300
- * Keep them always-on at the stock values; leave the unlisted rails alone
- * (WiFi power DLDO1/DLDO2 is handled in Phase 2 once its voltage is known).
+ * Keep them always-on at the stock values. DLDO1/DLDO2 (WiFi power) are also
+ * turned on below. Other unlisted rails keep the PMIC reset defaults.
  */
 /* eMMC on SDC2: 8-bit, PC5/PC6/PC8-PC16, 3.0 V from DCDC1 */
 &mmc2 {
@@ -117,6 +123,28 @@
 	regulator-min-microvolt = <3000000>;
 	regulator-max-microvolt = <3000000>;
 	regulator-name = "vcc-3v0-a";
+};
+
+/*
+ * WiFi/BT power: stock sys_config wifi_power=axp22_dldo1,
+ * wifi_power_ext1=axp22_dldo2, and the stock kernel's AP6xxx wifi_pm power-on
+ * sets both to 3300000 uV. Keep them on so the AP6210 is powered like under
+ * stock firmware, and to rule the off rails out as a cause of the TWI0
+ * timeouts (note: the earlier "lines low" reading came from a PIO DATA
+ * register read, which does not reflect input pin levels, so it is void).
+ */
+&reg_dldo1 {
+	regulator-always-on;
+	regulator-min-microvolt = <3300000>;
+	regulator-max-microvolt = <3300000>;
+	regulator-name = "vcc-wifi";
+};
+
+&reg_dldo2 {
+	regulator-always-on;
+	regulator-min-microvolt = <3300000>;
+	regulator-max-microvolt = <3300000>;
+	regulator-name = "vcc-wifi-ext1";
 };
 
 &reg_dldo4 {
