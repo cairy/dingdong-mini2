@@ -111,14 +111,10 @@ index 2929bc1..12f4062 100644
  
  	return 0;
 diff --git a/cmd/usb_mass_storage.c b/cmd/usb_mass_storage.c
-index 47e8b70..794c3d0 100644
+index 47e8b70..6c2bb39 100644
 --- a/cmd/usb_mass_storage.c
 +++ b/cmd/usb_mass_storage.c
-@@ -6,19 +6,25 @@
-  * Copyright (c) 2015, NVIDIA CORPORATION. All rights reserved.
-  */
- 
-+#include <asm/global_data.h>
+@@ -9,10 +9,13 @@
  #include <blk.h>
  #include <command.h>
  #include <console.h>
@@ -132,15 +128,7 @@ index 47e8b70..794c3d0 100644
  #include <usb.h>
  #include <usb_mass_storage.h>
  #include <watchdog.h>
- #include <linux/delay.h>
- #include <linux/printk.h>
- 
-+DECLARE_GLOBAL_DATA_PTR;
-+
- static int ums_read_sector(struct ums *ums_dev,
- 			   ulong start, lbaint_t blkcnt, void *buf)
- {
-@@ -31,10 +37,154 @@ static int ums_read_sector(struct ums *ums_dev,
+@@ -31,10 +34,114 @@ static int ums_read_sector(struct ums *ums_dev,
  static int ums_write_sector(struct ums *ums_dev,
  			    ulong start, lbaint_t blkcnt, const void *buf)
  {
@@ -157,41 +145,9 @@ index 47e8b70..794c3d0 100644
 + * the boot command falls back to "ums 0 diag 0", which exposes this
 + * text buffer as a small read-only disk so the host can read why.
 + */
-+#define A1_DIAG_TEXT_SIZE 262144
++#define A1_DIAG_TEXT_SIZE 16384
 +#define A1_DIAG_DISK_SIZE (8 * 1024 * 1024)
 +static char a1_diag_buf[A1_DIAG_TEXT_SIZE];
-+
-+static int a1_diag_append(char *p, int n, const char *s, int len)
-+{
-+	if (len < 0)
-+		return n;
-+	if (n + len > A1_DIAG_TEXT_SIZE - 2)
-+		len = A1_DIAG_TEXT_SIZE - 2 - n;
-+	if (len > 0) {
-+		memcpy(p + n, s, len);
-+		n += len;
-+	}
-+	p[n++] = '\0';
-+	return n;
-+}
-+
-+static int a1_diag_capture(char *p, int n)
-+{
-+	char line[160];
-+	int l;
-+
-+	while (1) {
-+		l = console_record_readline(line, sizeof(line) - 1);
-+		if (l < 0)
-+			break;
-+		n = a1_diag_append(p, n, "  | ", 4);
-+		n = a1_diag_append(p, n, line, l);
-+		n = a1_diag_append(p, n, "\n", 1);
-+		if (n >= A1_DIAG_TEXT_SIZE - 2)
-+			break;
-+	}
-+	return n;
-+}
 +
 +static void a1_diag_fill(void)
 +{
@@ -199,13 +155,8 @@ index 47e8b70..794c3d0 100644
 +	int n = 0, i;
 +	struct udevice *dev;
 +
-+	/* Keep diagnostic output off the (unused) serial port so that the
-+	 * synchronous UART writes do not delay USB enumeration. */
-+	gd->flags |= GD_FLG_SILENT;
-+
 +	n += snprintf(p + n, A1_DIAG_TEXT_SIZE - n, "A1 U-Boot diag\n");
- 
--	return blk_dwrite(block_dev, blkstart, blkcnt, buf);
++
 +	{
 +		int ret = uclass_get_device(UCLASS_PMIC, 0, &dev);
 +
@@ -240,7 +191,6 @@ index 47e8b70..794c3d0 100644
 +		}
 +		n += snprintf(p + n, A1_DIAG_TEXT_SIZE - n,
 +			      "mmc%d: dev=%s\n", i, mmc->dev->name);
-+		console_record_reset_enable();
 +		ret = mmc_init(mmc);
 +		n += snprintf(p + n, A1_DIAG_TEXT_SIZE - n,
 +			      "mmc%d: init ret=%d has_init=%d ver=%u highcap=%d cap=%llu rbl=%u\n",
@@ -252,9 +202,6 @@ index 47e8b70..794c3d0 100644
 +			      mmc->card_caps, mmc->host_caps,
 +			      (int)mmc->selected_mode, mmc->tran_speed,
 +			      mmc->legacy_speed);
-+		n += snprintf(p + n, A1_DIAG_TEXT_SIZE - n,
-+			      "  console (%d bytes):\n", console_record_avail());
-+		n = a1_diag_capture(p, n);
 +		if (ret)
 +			continue;
 +		desc = mmc_get_blk_desc(mmc);
@@ -293,12 +240,13 @@ index 47e8b70..794c3d0 100644
 +			len = A1_DIAG_TEXT_SIZE - off;
 +		memcpy(dst, a1_diag_buf + off, len);
 +	}
-+
+ 
+-	return blk_dwrite(block_dev, blkstart, blkcnt, buf);
 +	return blkcnt;
  }
  
  static struct ums *ums;
-@@ -69,6 +219,29 @@ static int ums_init(const char *devtype, const char *devnums_part_str)
+@@ -69,6 +176,29 @@ static int ums_init(const char *devtype, const char *devnums_part_str)
  	t = s;
  	ums_count = 0;
  
@@ -330,10 +278,10 @@ index 47e8b70..794c3d0 100644
  		if (!devnum_part_str)
 diff --git a/configs/a1_backup_456_defconfig b/configs/a1_backup_456_defconfig
 new file mode 100644
-index 0000000..e2d7176
+index 0000000..1a93b1d
 --- /dev/null
 +++ b/configs/a1_backup_456_defconfig
-@@ -0,0 +1,20 @@
+@@ -0,0 +1,16 @@
 +CONFIG_ARM=y
 +CONFIG_ARCH_SUNXI=y
 +CONFIG_DEFAULT_DEVICE_TREE="sun8i-a33-a1"
@@ -348,18 +296,14 @@ index 0000000..e2d7176
 +CONFIG_USB_MUSB_GADGET=y
 +CONFIG_CMD_USB_MASS_STORAGE=y
 +CONFIG_REGULATOR_AXP=y
-+CONFIG_CONSOLE_RECORD=y
-+CONFIG_CONSOLE_RECORD_OUT_SIZE=0x40000
-+CONFIG_SILENT_CONSOLE=y
-+CONFIG_LOGLEVEL=8
 +# CONFIG_TOOLS_MKEFICAPSULE is not set
 +CONFIG_BOOTCOMMAND="ums 0 diag 0"
 diff --git a/configs/a1_backup_528_defconfig b/configs/a1_backup_528_defconfig
 new file mode 100644
-index 0000000..e6e0afe
+index 0000000..dce24e3
 --- /dev/null
 +++ b/configs/a1_backup_528_defconfig
-@@ -0,0 +1,21 @@
+@@ -0,0 +1,17 @@
 +CONFIG_ARM=y
 +CONFIG_ARCH_SUNXI=y
 +CONFIG_DEFAULT_DEVICE_TREE="sun8i-a33-a1"
@@ -375,18 +319,14 @@ index 0000000..e6e0afe
 +CONFIG_USB_MUSB_GADGET=y
 +CONFIG_CMD_USB_MASS_STORAGE=y
 +CONFIG_REGULATOR_AXP=y
-+CONFIG_CONSOLE_RECORD=y
-+CONFIG_CONSOLE_RECORD_OUT_SIZE=0x40000
-+CONFIG_SILENT_CONSOLE=y
-+CONFIG_LOGLEVEL=8
 +# CONFIG_TOOLS_MKEFICAPSULE is not set
 +CONFIG_BOOTCOMMAND="ums 0 diag 0"
 diff --git a/configs/a1_backup_defconfig b/configs/a1_backup_defconfig
 new file mode 100644
-index 0000000..03cfc1e
+index 0000000..37d45b9
 --- /dev/null
 +++ b/configs/a1_backup_defconfig
-@@ -0,0 +1,21 @@
+@@ -0,0 +1,17 @@
 +CONFIG_ARM=y
 +CONFIG_ARCH_SUNXI=y
 +CONFIG_DEFAULT_DEVICE_TREE="sun8i-a33-a1"
@@ -402,10 +342,6 @@ index 0000000..03cfc1e
 +CONFIG_USB_MUSB_GADGET=y
 +CONFIG_CMD_USB_MASS_STORAGE=y
 +CONFIG_REGULATOR_AXP=y
-+CONFIG_CONSOLE_RECORD=y
-+CONFIG_CONSOLE_RECORD_OUT_SIZE=0x40000
-+CONFIG_SILENT_CONSOLE=y
-+CONFIG_LOGLEVEL=8
 +# CONFIG_TOOLS_MKEFICAPSULE is not set
 +CONFIG_BOOTCOMMAND="ums 0 diag 0"
 diff --git a/drivers/usb/gadget/f_mass_storage.c b/drivers/usb/gadget/f_mass_storage.c
@@ -436,29 +372,3 @@ index 71dc58d..870b861 100644
  
  		rc = fsg_lun_open(&common->luns[i], ums[i].num_sectors, ums->block_dev.blksz, "");
  		if (rc)
-diff --git a/drivers/mmc/mmc.c b/drivers/mmc/mmc.c
-index 5f2efbe..94f190f 100644
---- a/drivers/mmc/mmc.c
-+++ b/drivers/mmc/mmc.c
-@@ -7,6 +7,8 @@
-  * Based vaguely on the Linux code
-  */
- 
-+#define DEBUG
-+
- #include <config.h>
- #include <blk.h>
- #include <command.h>
-diff --git a/drivers/mmc/sunxi_mmc.c b/drivers/mmc/sunxi_mmc.c
-index e28c81a..b4ca843 100644
---- a/drivers/mmc/sunxi_mmc.c
-+++ b/drivers/mmc/sunxi_mmc.c
-@@ -13,6 +13,8 @@
-  * proper DM_MMC implementation at the end.
-  */
- 
-+#define DEBUG
-+
- #include <dm.h>
- #include <errno.h>
- #include <log.h>
