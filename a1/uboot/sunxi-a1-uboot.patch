@@ -377,7 +377,7 @@ new file mode 100644
 index 0000000..1111111
 --- /dev/null
 +++ b/configs/a1_linux_defconfig
-@@ -0,0 +1,16 @@
+@@ -0,0 +1,18 @@
 +CONFIG_ARM=y
 +CONFIG_ARCH_SUNXI=y
 +CONFIG_DEFAULT_DEVICE_TREE="sun8i-a33-a1"
@@ -393,4 +393,6 @@ index 0000000..1111111
 +CONFIG_CMD_BOOTZ=y
 +CONFIG_REGULATOR_AXP=y
 +# CONFIG_TOOLS_MKEFICAPSULE is not set
-+CONFIG_BOOTCOMMAND="bootz 0x42000000 0x43000000 0x44000000"
++CONFIG_USE_BOOTARGS=y
++CONFIG_BOOTARGS="console=ttyGS0,115200 g_serial.use_acm=1 g_serial.use_obex=0 g_serial.idVendor=0x1d6b g_serial.idProduct=0x0104"
++CONFIG_BOOTCOMMAND="bootz 0x42000000 0x43000000 0x44000000 || ums 0 mmc 1"
