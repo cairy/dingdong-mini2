@@ -56,15 +56,19 @@ jobs:
             sha256sum "out/u-boot-$name.bin" | tee "out/u-boot-$name.bin.sha256"
           done
 
-      - name: Publish binaries to a1-uboot-out branch
+      - name: Publish binaries and logs to a1-uboot-out branch
+        if: always()
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           set -euo pipefail
+          mkdir -p out/logs
+          cp .work/build-*.log out/logs/ 2>/dev/null || true
+          echo "${GITHUB_SHA} ${GITHUB_JOB}" > out/build-info.txt
           cd out
           git init -q
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add .
+          git add -A
           git commit -q -m "A1 U-Boot build from ${GITHUB_SHA}"
           git push --force "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/a1-uboot-out
