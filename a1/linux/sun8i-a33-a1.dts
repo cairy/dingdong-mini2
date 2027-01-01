@@ -33,7 +33,11 @@
 		post-power-on-delay-ms = <200>;
 	};
 
-	/* audio_pa_ctrl = PH09, driven high to enable the TAS5731M */
+	/*
+	 * audio_pa_ctrl = PH09, driven high to enable the TAS5731M. Kept off
+	 * for now (GPIO low at probe) so bring-up tests stay silent; enable it
+	 * only together with the audio playback test.
+	 */
 	reg_audio_pa: audio-pa-regulator {
 		compatible = "regulator-fixed";
 		regulator-name = "audio-pa";
@@ -41,8 +45,6 @@
 		regulator-max-microvolt = <3300000>;
 		gpio = <&pio 7 9 GPIO_ACTIVE_HIGH>;
 		enable-active-high;
-		regulator-always-on;
-		regulator-boot-on;
 	};
 
 	/*
