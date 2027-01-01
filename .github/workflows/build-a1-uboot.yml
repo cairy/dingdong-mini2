@@ -3,6 +3,9 @@ name: Build A1 (Allwinner R16/A33) FEL U-Boot
 on:
   push:
     branches: [ a1-uboot-build ]
+    paths:
+      - 'a1/uboot/**'
+      - '.github/workflows/build-a1-uboot.yml'
   workflow_dispatch:
 
 permissions:
@@ -22,11 +25,13 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install cross toolchain and build deps
+        env:
+          DEBIAN_FRONTEND: noninteractive
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             build-essential gcc-arm-linux-gnueabihf bison flex \
-            libssl-dev libgnutls28-dev libncurses-dev swig \
+            libssl-dev libncurses-dev swig \
             python3-pyelftools python3-setuptools \
             device-tree-compiler
 
