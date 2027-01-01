@@ -1,0 +1,78 @@
+name: Build A1 (Allwinner R16/A33) FEL U-Boot
+
+on:
+  push:
+    branches: [ a1-uboot-build ]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: a1-uboot-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    name: Build A1 FEL UMS U-Boot
+    runs-on: ubuntu-22.04
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install cross toolchain and build deps
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            build-essential gcc-arm-linux-gnueabihf bison flex \
+            libssl-dev libncurses-dev swig \
+            python3-pyelftools python3-setuptools \
+            device-tree-compiler
+
+      - name: Fetch U-Boot v2025.10 and apply A1 patch
+        run: |
+          set -euo pipefail
+          git init -q .work/uboot-src
+          git -C .work/uboot-src remote add origin https://github.com/u-boot/u-boot.git
+          git -C .work/uboot-src fetch -q --depth 1 origin e50b1e8715011def8aff1588081a2649a2c6cd47
+          git -C .work/uboot-src checkout -q FETCH_HEAD
+          git -C .work/uboot-src apply "$GITHUB_WORKSPACE/a1/uboot/sunxi-a1-uboot.patch"
+
+      - name: Build U-Boot images
+        run: |
+          set -euo pipefail
+          SRC="$PWD/.work/uboot-src"
+          mkdir -p out
+          for cfg in a1_backup_defconfig a1_backup_456_defconfig a1_backup_528_defconfig Bananapi_m2m_defconfig; do
+            name="${cfg%_defconfig}"
+            echo "=== building $name ==="
+            make -C "$SRC" O="$PWD/.work/build-$name" CROSS_COMPILE=arm-linux-gnueabihf- "$cfg" > /dev/null
+            make -C "$SRC" O="$PWD/.work/build-$name" CROSS_COMPILE=arm-linux-gnueabihf- -j"$(nproc)" > "$PWD/.work/build-$name.log" 2>&1 || { tail -60 "$PWD/.work/build-$name.log"; exit 1; }
+            cp "$PWD/.work/build-$name/u-boot-sunxi-with-spl.bin" "out/u-boot-$name.bin"
+            cp "$PWD/.work/build-$name/.config" "out/config-$name.txt"
+            grep -E "^CONFIG_(DRAM_CLK|DRAM_ZQ|DRAM_ODT_EN|MMC_SUNXI_SLOT_EXTRA|USB_MUSB_GADGET|CMD_USB_MASS_STORAGE|BOOTCOMMAND|BOOTDELAY)=" "out/config-$name.txt" || true
+            python3 - "$PWD/out/u-boot-$name.bin" <<'PY'
+import sys
+data = open(sys.argv[1], 'rb').read()
+spl = data[:0x6000]
+end = max(i for i, b in enumerate(spl) if b) + 1
+print(f"SPL code ends at {end:#04x}, image size {len(data)}")
+if end > 0x5e00:
+    sys.exit("STOP: SPL too close to stack/global-data area")
+PY
+            sha256sum "out/u-boot-$name.bin" | tee "out/u-boot-$name.bin.sha256"
+          done
+
+      - name: Publish binaries to a1-uboot-out branch
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          cd out
+          git init -q
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add .
+          git commit -q -m "A1 U-Boot build from ${GITHUB_SHA}"
+          git push --force "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" HEAD:refs/heads/a1-uboot-out

@@ -1,0 +1,171 @@
+diff --git a/arch/arm/dts/Makefile b/arch/arm/dts/Makefile
+index 7c8cf3a..ed823a0 100644
+--- a/arch/arm/dts/Makefile
++++ b/arch/arm/dts/Makefile
+@@ -602,6 +602,7 @@ dtb-$(CONFIG_MACH_SUN8I_A23) += \
+ 	sun8i-a23-polaroid-mid2809pxe04.dtb \
+ 	sun8i-a23-q8-tablet.dtb
+ dtb-$(CONFIG_MACH_SUN8I_A33) += \
++	sun8i-a33-a1.dtb \
+ 	sun8i-a33-et-q8-v1.6.dtb \
+ 	sun8i-a33-ga10h-v1.1.dtb \
+ 	sun8i-a33-inet-d978-rev2.dtb \
+diff --git a/arch/arm/dts/sun8i-a33-a1.dts b/arch/arm/dts/sun8i-a33-a1.dts
+new file mode 100644
+index 0000000..8e70606
+--- /dev/null
++++ b/arch/arm/dts/sun8i-a33-a1.dts
+@@ -0,0 +1,60 @@
++// SPDX-License-Identifier: (GPL-2.0+ OR MIT)
++/*
++ * Minimal Allwinner R16/A33 DTS for the Dingdong A1 FEL eMMC backup:
++ * - only the eMMC on MMC2 (8-bit) is enabled; aliased as mmc0 so UMS sees it
++ *   as block device 0
++ * - USB OTG forced to peripheral, no VBUS drive / ID detection
++ * - UART0 (PB4/PB5) enabled for an optional serial console
++ * - no PMIC/RSB dependency: eMMC relies on the power rails the PMIC enables
++ *   at power-on (the same rails the BROM/boot0 use)
++ */
++
++/dts-v1/;
++#include "sun8i-a33.dtsi"
++
++/ {
++	model = "Dingdong A1 (R16 FEL UMS)";
++	compatible = "allwinner,sun8i-a33";
++
++	aliases {
++		mmc0 = &mmc2;
++		serial0 = &uart0;
++	};
++
++	chosen {
++		stdout-path = "serial0:115200n8";
++	};
++
++	reg_vcc3v3: regulator-vcc3v3 {
++		compatible = "regulator-fixed";
++		regulator-name = "vcc3v3";
++		regulator-min-microvolt = <3300000>;
++		regulator-max-microvolt = <3300000>;
++		regulator-always-on;
++	};
++};
++
++&mmc2 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&mmc2_8bit_pins>;
++	vmmc-supply = <&reg_vcc3v3>;
++	bus-width = <8>;
++	non-removable;
++	cap-mmc-hw-reset;
++	status = "okay";
++};
++
++&uart0 {
++	pinctrl-names = "default";
++	pinctrl-0 = <&uart0_pb_pins>;
++	status = "okay";
++};
++
++&usb_otg {
++	dr_mode = "peripheral";
++	status = "okay";
++};
++
++&usbphy {
++	status = "okay";
++};
+diff --git a/cmd/usb_mass_storage.c b/cmd/usb_mass_storage.c
+index 47e8b70..fa3a4bf 100644
+--- a/cmd/usb_mass_storage.c
++++ b/cmd/usb_mass_storage.c
+@@ -31,10 +31,9 @@ static int ums_read_sector(struct ums *ums_dev,
+ static int ums_write_sector(struct ums *ums_dev,
+ 			    ulong start, lbaint_t blkcnt, const void *buf)
+ {
+-	struct blk_desc *block_dev = &ums_dev->block_dev;
+-	lbaint_t blkstart = start + ums_dev->start_sector;
+-
+-	return blk_dwrite(block_dev, blkstart, blkcnt, buf);
++	/* A1 backup build: never write to storage. */
++	printf("ums: refused write of " LBAF " blocks at " LBAF "\n", blkcnt, start);
++	return 0;
+ }
+ 
+ static struct ums *ums;
+diff --git a/configs/a1_backup_456_defconfig b/configs/a1_backup_456_defconfig
+new file mode 100644
+index 0000000..f579e5d
+--- /dev/null
++++ b/configs/a1_backup_456_defconfig
+@@ -0,0 +1,14 @@
++CONFIG_ARM=y
++CONFIG_ARCH_SUNXI=y
++CONFIG_DEFAULT_DEVICE_TREE="sun8i-a33-a1"
++CONFIG_SPL=y
++CONFIG_MACH_SUN8I_A33=y
++CONFIG_DRAM_CLK=456
++CONFIG_DRAM_ZQ=15291
++CONFIG_MMC_SUNXI_SLOT_EXTRA=2
++# CONFIG_VIDEO_SUNXI is not set
++# CONFIG_SYS_MALLOC_CLEAR_ON_INIT is not set
++CONFIG_BOOTDELAY=-2
++CONFIG_BOOTCOMMAND="ums 0 mmc 0"
++CONFIG_USB_MUSB_GADGET=y
++CONFIG_CMD_USB_MASS_STORAGE=y
+diff --git a/configs/a1_backup_528_defconfig b/configs/a1_backup_528_defconfig
+new file mode 100644
+index 0000000..a800630
+--- /dev/null
++++ b/configs/a1_backup_528_defconfig
+@@ -0,0 +1,15 @@
++CONFIG_ARM=y
++CONFIG_ARCH_SUNXI=y
++CONFIG_DEFAULT_DEVICE_TREE="sun8i-a33-a1"
++CONFIG_SPL=y
++CONFIG_MACH_SUN8I_A33=y
++CONFIG_DRAM_CLK=528
++CONFIG_DRAM_ZQ=15291
++CONFIG_DRAM_ODT_EN=y
++CONFIG_MMC_SUNXI_SLOT_EXTRA=2
++# CONFIG_VIDEO_SUNXI is not set
++# CONFIG_SYS_MALLOC_CLEAR_ON_INIT is not set
++CONFIG_BOOTDELAY=-2
++CONFIG_BOOTCOMMAND="ums 0 mmc 0"
++CONFIG_USB_MUSB_GADGET=y
++CONFIG_CMD_USB_MASS_STORAGE=y
+diff --git a/configs/a1_backup_defconfig b/configs/a1_backup_defconfig
+new file mode 100644
+index 0000000..5639e4c
+--- /dev/null
++++ b/configs/a1_backup_defconfig
+@@ -0,0 +1,15 @@
++CONFIG_ARM=y
++CONFIG_ARCH_SUNXI=y
++CONFIG_DEFAULT_DEVICE_TREE="sun8i-a33-a1"
++CONFIG_SPL=y
++CONFIG_MACH_SUN8I_A33=y
++CONFIG_DRAM_CLK=600
++CONFIG_DRAM_ZQ=15291
++CONFIG_DRAM_ODT_EN=y
++CONFIG_MMC_SUNXI_SLOT_EXTRA=2
++# CONFIG_VIDEO_SUNXI is not set
++# CONFIG_SYS_MALLOC_CLEAR_ON_INIT is not set
++CONFIG_BOOTDELAY=-2
++CONFIG_BOOTCOMMAND="ums 0 mmc 0"
++CONFIG_USB_MUSB_GADGET=y
++CONFIG_CMD_USB_MASS_STORAGE=y
+diff --git a/drivers/usb/gadget/f_mass_storage.c b/drivers/usb/gadget/f_mass_storage.c
+index 71dc58d..fe4f71d 100644
+--- a/drivers/usb/gadget/f_mass_storage.c
++++ b/drivers/usb/gadget/f_mass_storage.c
+@@ -2488,6 +2488,8 @@ static struct fsg_common *fsg_common_init(struct fsg_common *common,
+ 
+ 	for (i = 0; i < nluns; i++) {
+ 		common->luns[i].removable = 1;
++		/* A1 backup build: report write-protect to the host. */
++		common->luns[i].initially_ro = 1;
+ 
+ 		rc = fsg_lun_open(&common->luns[i], ums[i].num_sectors, ums->block_dev.blksz, "");
+ 		if (rc)
