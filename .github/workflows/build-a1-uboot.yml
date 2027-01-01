@@ -52,15 +52,7 @@ jobs:
             cp "$PWD/.work/build-$name/u-boot-sunxi-with-spl.bin" "out/u-boot-$name.bin"
             cp "$PWD/.work/build-$name/.config" "out/config-$name.txt"
             grep -E "^CONFIG_(DRAM_CLK|DRAM_ZQ|DRAM_ODT_EN|MMC_SUNXI_SLOT_EXTRA|USB_MUSB_GADGET|CMD_USB_MASS_STORAGE|BOOTCOMMAND|BOOTDELAY)=" "out/config-$name.txt" || true
-            python3 - "$PWD/out/u-boot-$name.bin" <<'PY'
-import sys
-data = open(sys.argv[1], 'rb').read()
-spl = data[:0x6000]
-end = max(i for i, b in enumerate(spl) if b) + 1
-print(f"SPL code ends at {end:#04x}, image size {len(data)}")
-if end > 0x5e00:
-    sys.exit("STOP: SPL too close to stack/global-data area")
-PY
+            python3 a1/uboot/check-spl-size.py "out/u-boot-$name.bin"
             sha256sum "out/u-boot-$name.bin" | tee "out/u-boot-$name.bin.sha256"
           done
 
