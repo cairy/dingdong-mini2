@@ -6,5 +6,6 @@
 *.cmd text eol=crlf
 a1/rootfs/overlay/** text eol=lf
 a1/linux/* text eol=lf
+a1/rootfs/*.fragment text eol=lf
 a1/uboot/*.patch text eol=lf
 *.html text eol=lf

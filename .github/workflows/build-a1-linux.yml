@@ -103,10 +103,13 @@ jobs:
           BR="$PWD/.work/buildroot-${BUILDROOT_VERSION}"
           mkdir -p "$BR/board/a1"
           cp -a a1/rootfs/overlay "$BR/board/a1/overlay"
+          cp a1/rootfs/busybox.fragment "$BR/board/a1/busybox.fragment"
           cp a1/rootfs/a1_defconfig "$BR/configs/a1_defconfig"
           make -C "$BR" a1_defconfig
           grep -q '^BR2_ROOTFS_OVERLAY="board/a1/overlay"' "$BR/.config" || { echo "overlay not set"; exit 1; }
           make -C "$BR" -j"$(nproc)" > .work/buildroot-build.log 2>&1 || { tail -100 .work/buildroot-build.log; exit 1; }
+          grep -q '^CONFIG_UDHCPD=y' "$BR"/output/build/busybox-*/.config || { echo "busybox udhcpd not enabled"; exit 1; }
+          grep -qa 'udhcpd' "$BR/output/target/bin/busybox" || { echo "udhcpd applet missing from busybox"; exit 1; }
           cp "$BR/output/images/rootfs.cpio.gz" out/rootfs.cpio.gz
           ls -l out/rootfs.cpio.gz
           sha256sum out/rootfs.cpio.gz > out/rootfs.sha256

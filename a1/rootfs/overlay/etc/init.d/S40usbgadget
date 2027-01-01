@@ -54,7 +54,7 @@ if command -v ip >/dev/null 2>&1; then
 else
 	ifconfig usb0 192.168.7.2 netmask 255.255.255.0 up 2>/dev/null
 fi
-mkdir -p /var/lib/misc
+mkdir -p /var/lib/misc /var/run /var/log
 if command -v udhcpd >/dev/null 2>&1; then
 	(udhcpd /etc/udhcpd.conf &)
 fi
