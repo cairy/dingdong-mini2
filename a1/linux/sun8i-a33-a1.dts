@@ -2,10 +2,9 @@
 /*
  * Dingdong A1 (LLSS-A001) - Allwinner R16/A33 smart speaker
  *
- * Phase 1 bring-up: eMMC, AXP223, USB OTG peripheral (composite gadget is
- * created from userspace via configfs) and the two I2C buses used by the
- * stock firmware. Audio (I2S0 -> TAS5731M), SDIO WiFi/BT, keys and LEDs are
- * added in later phases once the board is reachable over USB.
+ * Phase 1 bring-up: eMMC, AXP223 and USB OTG peripheral.
+ * Phase 2: SDIO WiFi (mmc1, AP6210) and I2S0 -> TAS5731M playback.
+ * Keys and LEDs are added in a later phase.
  */
 
 /dts-v1/;
@@ -25,6 +24,52 @@
 
 	chosen {
 		/* No exposed UART: the debug shell is on USB gadget serial ttyGS0 */
+	};
+
+	/* AP6210 WL_REG_ON = PL06 (active high enable), see stock wifi_para */
+	wifi_pwrseq: wifi-pwrseq {
+		compatible = "mmc-pwrseq-simple";
+		reset-gpios = <&r_pio 0 6 GPIO_ACTIVE_LOW>;
+		post-power-on-delay-ms = <200>;
+	};
+
+	/* audio_pa_ctrl = PH09, driven high to enable the TAS5731M */
+	reg_audio_pa: audio-pa-regulator {
+		compatible = "regulator-fixed";
+		regulator-name = "audio-pa";
+		regulator-min-microvolt = <3300000>;
+		regulator-max-microvolt = <3300000>;
+		gpio = <&pio 7 9 GPIO_ACTIVE_HIGH>;
+		enable-active-high;
+		regulator-always-on;
+		regulator-boot-on;
+	};
+
+	/*
+	 * TAS5731M is I2C-configured from userspace (stock i2c_tipa table),
+	 * the ASoC side is just I2S0 feeding a passive dummy codec.
+	 */
+	audio_codec: dummy-codec {
+		compatible = "linux,spdif-dit";
+		#sound-dai-cells = <0>;
+	};
+
+	a1_sound: a1-sound {
+		compatible = "simple-audio-card";
+		simple-audio-card,name = "a1-tas5731m";
+		simple-audio-card,format = "i2s";
+		simple-audio-card,bitclock-master = <&snd_cpu>;
+		simple-audio-card,frame-master = <&snd_cpu>;
+		/* stock over_sample_rate = 256 */
+		simple-audio-card,mclk-fs = <256>;
+
+		snd_cpu: simple-audio-card,cpu {
+			sound-dai = <&dai>;
+		};
+
+		snd_codec: simple-audio-card,codec {
+			sound-dai = <&audio_codec>;
+		};
 	};
 };
 
@@ -172,5 +217,32 @@
 
 &i2c2 {
 	clock-frequency = <100000>;
+	status = "okay";
+};
+
+/* I2S0 to the TAS5731M: BCLK PB04, LRCK PB05, DOUT PB06, DIN PB07 (AF2) */
+&pio {
+	i2s0_pins: i2s0-pins {
+		pins = "PB4", "PB5", "PB6", "PB7";
+		function = "i2s0";
+	};
+};
+
+&dai {
+	pinctrl-names = "default";
+	pinctrl-0 = <&i2s0_pins>;
+	status = "okay";
+};
+
+/* SDIO WiFi AP6210 on SDC1: PG0-PG5 4-bit, WL_REG_ON PL06, 3.3 V DLDO1 */
+&mmc1 {
+	pinctrl-names = "default";
+	pinctrl-0 = <&mmc1_pg_pins>;
+	vmmc-supply = <&reg_dldo1>;
+	vqmmc-supply = <&reg_dldo1>;
+	mmc-pwrseq = <&wifi_pwrseq>;
+	bus-width = <4>;
+	non-removable;
+	keep-power-in-suspend;
 	status = "okay";
 };
