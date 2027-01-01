@@ -76,6 +76,19 @@
 	regulator-name = "vdd-cpu";
 };
 
+/*
+ * DC5LDO feeds VDD_CPUS (CPU cores) and is on at PMIC power-on default; the
+ * stock power_sply does not touch it. Without always-on the kernel's 30 s
+ * regulator late cleanup shuts it down and the CPU dies on the spot (diag2:
+ * the USB console closes exactly at "[30.556094] dc5ldo: disabling").
+ * Reference A33 boards (A33-OlinuXino) mark it always-on as vdd-cpus too.
+ * dc1sw (stock lcd_power, no LCD on this board) is deliberately left off.
+ */
+&reg_dc5ldo {
+	regulator-always-on;
+	regulator-name = "vdd-cpus";
+};
+
 &reg_dcdc5 {
 	regulator-always-on;
 	regulator-min-microvolt = <1500000>;
