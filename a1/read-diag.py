@@ -24,16 +24,19 @@ def main():
               " (run as Administrator?)")
         return 1
     try:
-        buf = ctypes.create_string_buffer(65536)
+        buf = ctypes.create_string_buffer(262144)
         nread = wt.DWORD(0)
-        if not k.ReadFile(h, buf, 65536, ctypes.byref(nread), None):
+        if not k.ReadFile(h, buf, 262144, ctypes.byref(nread), None):
             print(f"ReadFile failed, err={ctypes.get_last_error()}")
             return 1
     finally:
         k.CloseHandle(h)
 
     raw = buf.raw[:nread.value]
-    text = raw.split(b"\x00", 1)[0].decode("ascii", "replace")
+    end = len(raw)
+    while end > 0 and raw[end - 1] == 0:
+        end -= 1
+    text = raw[:end].replace(b"\x00", b"").decode("ascii", "replace")
     out_dir = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
     out_path = os.path.join(out_dir, "backups", "a1-diag.txt")
     os.makedirs(os.path.dirname(out_path), exist_ok=True)
