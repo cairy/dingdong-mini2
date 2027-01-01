@@ -216,7 +216,7 @@ CI 构建结果（commit `f8cca1b`，产物 `a1-linux-out` @ `74ce6a15`，已提
 - **稳定运行验证（`e5ad063`）**：日志只剩 `[30.555348] dc1sw: disabling`，心跳持续，COM7 可登录 `root/a1`，uptime > 400 s 存活。`regulator_summary`（t≈139 s，诊断构建，当时 aldo1 尚未常开）各轨符合预期：vdd-cpus 1100 mV 开，vcc-3v0 供 mmc vmmc；dc1sw/dc4/dldo1-3/eldo1-3/ldo_io* 关。dmesg：`AXP20x variant AXP223 found`、`sunxi-wdt` timeout 16 s nowayout=0、`mmc0:0001 004G60 3.69 GiB`（`mmcblk0p1..p13`、`mmcblk0boot0/1`；p1 声明 4481024 扇区超出盘尾被截断）、`clk: Disabling unused clocks` 正常。pinctrl vcc-pc/pe/ph/pl 仍落到 dummy regulator（缺 pinctrl 供电声明，暂不影响）。
 - **I2C 现场**：Linux 适配器编号与预想不同——初始化时 `/dev/i2c-0` = `i2c@1c2ac00`（TWI0 PH2/PH3，PA 应挂这里），`/dev/i2c-1` = `i2c@1c2b000`（PH4/PH5，板上无器件，`i2cdetect -y 1` 干净空表）；`i2c@1c2b400`（TWI2 PE12/PE13）在无 aliases 时未拿到 `/dev/i2c-2`。对 `i2c-0` 跑 `i2cdetect`：每次传输超时（`mv64xxx: I2C bus locked, block: 1, time_left: 0`，每 ~2 s 一次）+ 扫描全 `0x00`；控制台 shell 因此阻塞、g_serial 控制台 tx 积压（`gs_start_tx` 等主机读 IN 请求），心跳日志仍在但 shell 看起来卡死。**教训：不要在控制台 shell 里直接无超时地 i2cdetect i2c-0**。
 - **I2C 诊断弯路（已排除）**：用 `devmem` 读 PIO DATA 寄存器判断 PH2/PH3 电平（读回全 0）——对照实验（PH6 输出高读 0x40、输入上拉读 0x40、输出低读 0）证明 PIO DATA 读不回输入引脚真实电平，所有"线被拉低"结论作废。
-- **DLDO1/DLDO2 = WiFi 3.3 V**：反汇编原厂内核 `wifi_pm`（`.work/a1-analyze/boot-kernel.bin` 0xc002e4e4–0xc002e844）得 `regulator_set_voltage(reg, 3300000, 3300000)` 再 `regulator_enable`，配合 sys_config `wifi_power=axp22_dldo1`、`wifi_power_ext1=axp22_dldo2`。行动：DTS 把两轨设 always-on 3.3 V 并加 `aliases { i2c0; i2c2; }` 恢复原厂 TWI 编号（`bb2c6f1`），下轮上机验证 I2C 是否恢复正常；若仍 locked，再驱 `PH9`（`audio_pa_ctrl`，`devmem 0x01c20904 32 0x10`）或查 PA/上拉供电轨。
+- **DLDO1/DLDO2 = WiFi 3.3 V，且就是 I2C 超时的原因（已验证）**：反汇编原厂内核 `wifi_pm`（`.work/a1-analyze/boot-kernel.bin` 0xc002e4e4–0xc002e844）得 `regulator_set_voltage(reg, 3300000, 3300000)` 再 `regulator_enable`，配合 sys_config `wifi_power=axp22_dldo1`、`wifi_power_ext1=axp22_dldo2`。DTS 把两轨设 always-on 3.3 V 并加 `aliases { i2c0; i2c2; }`（`bb2c6f1`）后上机（构建 `cf25cd2c`）：`/dev/i2c-0`、`/dev/i2c-2` 编号与原厂一致，TWI0 扫描正常：**0x1b（TAS5731M，已用 `i2cget 0x1b 0x00..0x03` 读到 `0x6c 0x00 0x00 0xa0` 验证）**、0x35、0x3b、0x64；TWI2 扫描到 0x3c、0x3f、0x40、0x43（三个非 PA 器件的身份待查，估计含两颗 CX20810）。结论：之前 TWI0 全部超时的根因是 DLDO1/2 未上电（外设/上拉无电把总线拖住），不是引脚复用。
 - 本轮相关 commit：`77fb190`、`5bfff86`、`07edd6f`、`71ab2c9`、`cce0bd2`、`e3f1c70`、`aaf4e32`、`e5ad063`、`bb2c6f1`。
 
 ### 阶段 2：音频与 WiFi 打通（待开始）
@@ -268,7 +268,7 @@ CI 构建结果（commit `f8cca1b`，产物 `a1-linux-out` @ `74ce6a15`，已提
 ## 8. 风险与待验证清单
 
 - [x] ~~TAS5731M 的 I2C 初始化序列/寄存器与驱动方案~~ → 已解出（0x1b、new/old 表 62 条、I2S0 PB04–PB06、PH09）；主线用用户态 i2cset 或最小驱动
-- [ ] 功放所在 I2C 总线矛盾：`i2c_tipa` 只 probe i2c-0（TWI0 PH02/PH03），sys_config `twi_para` 写 TWI2（PE12/PE13）——上机 `i2cdetect` 定论（目前 TWI0 传输全部超时 locked，已排除 PIO 读法，待 DLDO1/2 上电后复测）
+- [x] ~~功放所在 I2C 总线矛盾~~ → 定论：TAS5731M 在 TWI0 / Linux `i2c-0`，地址 0x1b（DLDO1/2 上电后扫描+读寄存器确认）；sys_config 的 `twi_para=TWI2` 只是残留配置，TWI2 上是 0x3c/0x3f/0x40/0x43 四个其它器件
 - [ ] AP6210 主线 `brcmfmac`：原厂 fw_bcm40181a2.bin 改名为 `brcmfmac43362-sdio.bin`、nvram 清理末尾 HTML 后作 `.txt`，需实机验证能否起卡；SDIO 引脚 PG00–PG05、WL_REG_ON PL06
 - [ ] LED 三色 GPIO 与 LRADC 按键通道/键值不在 sys_config，待上机或用模块反汇编补
 - [ ] 原厂 MBR 异常项与超盘尾声明值不影响我们的新布局（计划重写分区表）
