@@ -44,25 +44,6 @@ jobs:
             python3-pyelftools python3-setuptools device-tree-compiler \
             file patch
 
-      - name: Build U-Boot (a1_linux_defconfig)
-        run: |
-          set -euo pipefail
-          mkdir -p out/logs .work
-          git init -q .work/uboot-src
-          git -C .work/uboot-src remote add origin "$UBOOT_REPO"
-          git -C .work/uboot-src fetch -q --depth 1 origin "$UBOOT_SHA"
-          git -C .work/uboot-src checkout -q FETCH_HEAD
-          git -C .work/uboot-src apply "$GITHUB_WORKSPACE/a1/uboot/sunxi-a1-uboot.patch"
-          make -C .work/uboot-src O="$PWD/.work/build-a1_linux" CROSS_COMPILE=arm-linux-gnueabihf- a1_linux_defconfig > /dev/null
-          make -C .work/uboot-src O="$PWD/.work/build-a1_linux" CROSS_COMPILE=arm-linux-gnueabihf- -j"$(nproc)" > .work/build-a1_linux.log 2>&1 || { tail -80 .work/build-a1_linux.log; exit 1; }
-          cp .work/build-a1_linux/u-boot-sunxi-with-spl.bin out/u-boot-a1_linux.bin
-          cp .work/build-a1_linux/.config out/config-a1_linux.txt
-          grep -E '^CONFIG_(BOOTCOMMAND|CMD_BOOTZ|LMB|DRAM_CLK|DRAM_ZQ|MACH_SUN8I_A33)=' out/config-a1_linux.txt || true
-          grep -q '^CONFIG_CMD_BOOTZ=y' out/config-a1_linux.txt
-          python3 a1/uboot/check-spl-size.py out/u-boot-a1_linux.bin
-          sha256sum out/u-boot-a1_linux.bin > out/u-boot-a1_linux.bin.sha256
-          cp .work/build-a1_linux.log out/logs/
-
       - name: Build Linux kernel and DTB
         run: |
           set -euo pipefail
@@ -116,6 +97,34 @@ jobs:
           cp "$BR/.config" out/config-buildroot.txt
           cp .work/buildroot-build.log out/logs/
 
+      - name: Build U-Boot (a1_linux_defconfig, initrd size injected)
+        run: |
+          set -euo pipefail
+          mkdir -p out/logs .work
+          exec > >(tee .work/uboot-step.log) 2>&1
+          ROOTFS_SIZE=$(stat -c%s out/rootfs.cpio.gz)
+          ROOTFS_HEX=$(printf '0x%x' "$ROOTFS_SIZE")
+          echo "rootfs.cpio.gz size: ${ROOTFS_SIZE} bytes = ${ROOTFS_HEX}"
+          git init -q .work/uboot-src
+          git -C .work/uboot-src remote add origin "$UBOOT_REPO"
+          git -C .work/uboot-src fetch -q --depth 1 origin "$UBOOT_SHA"
+          git -C .work/uboot-src checkout -q FETCH_HEAD
+          git -C .work/uboot-src apply "$GITHUB_WORKSPACE/a1/uboot/sunxi-a1-uboot.patch"
+          # U-Boot bootz requires the raw initrd to be given as <addr>:<size>
+          sed -i -E "s|bootz 0x42000000 0x43000000:[0-9a-fx]+ 0x44000000|bootz 0x42000000 0x43000000:${ROOTFS_HEX} 0x44000000|" \
+            .work/uboot-src/configs/a1_linux_defconfig
+          grep -q "bootz 0x42000000 0x43000000:${ROOTFS_HEX} 0x44000000" .work/uboot-src/configs/a1_linux_defconfig || { echo "initrd size injection failed"; exit 1; }
+          make -C .work/uboot-src O="$PWD/.work/build-a1_linux" CROSS_COMPILE=arm-linux-gnueabihf- a1_linux_defconfig > /dev/null
+          make -C .work/uboot-src O="$PWD/.work/build-a1_linux" CROSS_COMPILE=arm-linux-gnueabihf- -j"$(nproc)" > .work/build-a1_linux.log 2>&1 || { tail -80 .work/build-a1_linux.log; exit 1; }
+          cp .work/build-a1_linux/u-boot-sunxi-with-spl.bin out/u-boot-a1_linux.bin
+          cp .work/build-a1_linux/.config out/config-a1_linux.txt
+          grep -E '^CONFIG_(BOOTCOMMAND|CMD_BOOTZ|LMB|DRAM_CLK|DRAM_ZQ|MACH_SUN8I_A33|SUPPORT_RAW_INITRD)=' out/config-a1_linux.txt || true
+          grep -q '^CONFIG_CMD_BOOTZ=y' out/config-a1_linux.txt
+          grep -q "0x43000000:${ROOTFS_HEX}" out/config-a1_linux.txt || { echo "bootcmd missing initrd size"; exit 1; }
+          python3 a1/uboot/check-spl-size.py out/u-boot-a1_linux.bin
+          sha256sum out/u-boot-a1_linux.bin > out/u-boot-a1_linux.bin.sha256
+          cp .work/build-a1_linux.log out/logs/
+
       - name: Publish binaries and logs to a1-linux-out branch
         if: always()
         env:
@@ -125,7 +134,7 @@ jobs:
           mkdir -p out/logs
           echo "${GITHUB_SHA} ${GITHUB_JOB}" > out/build-info.txt
           cp a1/fel-linux.cmd out/fel-linux.cmd
-          for f in .work/build-a1_linux.log .work/kernel-step.log .work/linux-build.log .work/buildroot-step.log .work/buildroot-build.log; do
+          for f in .work/build-a1_linux.log .work/kernel-step.log .work/linux-build.log .work/buildroot-step.log .work/buildroot-build.log .work/uboot-step.log; do
             if [ -f "$f" ]; then cp "$f" out/logs/; fi
           done
           cd out
