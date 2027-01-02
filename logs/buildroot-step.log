@@ -1,0 +1,16 @@
+make: Entering directory '/home/runner/work/dingdong-mini2/dingdong-mini2/.work/buildroot-2026.02.3'
+mkdir -p /home/runner/work/dingdong-mini2/dingdong-mini2/.work/buildroot-2026.02.3/output/build/buildroot-config/lxdialog
+PKG_CONFIG_PATH="" make CC="/usr/bin/gcc" HOSTCC="/usr/bin/gcc" \
+    obj=/home/runner/work/dingdong-mini2/dingdong-mini2/.work/buildroot-2026.02.3/output/build/buildroot-config -C support/kconfig -f Makefile.br conf
+make[1]: Entering directory '/home/runner/work/dingdong-mini2/dingdong-mini2/.work/buildroot-2026.02.3/support/kconfig'
+/usr/bin/gcc -D_DEFAULT_SOURCE -D_XOPEN_SOURCE=600  -DCURSES_LOC="<ncurses.h>" -DNCURSES_WIDECHAR=1 -DLOCALE  -I/home/runner/work/dingdong-mini2/dingdong-mini2/.work/buildroot-2026.02.3/output/build/buildroot-config -DCONFIG_=\"\"  -MM *.c > /home/runner/work/dingdong-mini2/dingdong-mini2/.work/buildroot-2026.02.3/output/build/buildroot-config/.depend 2>/dev/null || :
+/usr/bin/gcc -D_DEFAULT_SOURCE -D_XOPEN_SOURCE=600  -DCURSES_LOC="<ncurses.h>" -DNCURSES_WIDECHAR=1 -DLOCALE  -I/home/runner/work/dingdong-mini2/dingdong-mini2/.work/buildroot-2026.02.3/output/build/buildroot-config -DCONFIG_=\"\"   -c conf.c -o /home/runner/work/dingdong-mini2/dingdong-mini2/.work/buildroot-2026.02.3/output/build/buildroot-config/conf.o
+/usr/bin/gcc -D_DEFAULT_SOURCE -D_XOPEN_SOURCE=600  -DCURSES_LOC="<ncurses.h>" -DNCURSES_WIDECHAR=1 -DLOCALE  -I/home/runner/work/dingdong-mini2/dingdong-mini2/.work/buildroot-2026.02.3/output/build/buildroot-config -DCONFIG_=\"\"  -I. -c /home/runner/work/dingdong-mini2/dingdong-mini2/.work/buildroot-2026.02.3/output/build/buildroot-config/zconf.tab.c -o /home/runner/work/dingdong-mini2/dingdong-mini2/.work/buildroot-2026.02.3/output/build/buildroot-config/zconf.tab.o
+/usr/bin/gcc -D_DEFAULT_SOURCE -D_XOPEN_SOURCE=600  -DCURSES_LOC="<ncurses.h>" -DNCURSES_WIDECHAR=1 -DLOCALE  -I/home/runner/work/dingdong-mini2/dingdong-mini2/.work/buildroot-2026.02.3/output/build/buildroot-config -DCONFIG_=\"\"   /home/runner/work/dingdong-mini2/dingdong-mini2/.work/buildroot-2026.02.3/output/build/buildroot-config/conf.o /home/runner/work/dingdong-mini2/dingdong-mini2/.work/buildroot-2026.02.3/output/build/buildroot-config/zconf.tab.o  -o /home/runner/work/dingdong-mini2/dingdong-mini2/.work/buildroot-2026.02.3/output/build/buildroot-config/conf
+rm /home/runner/work/dingdong-mini2/dingdong-mini2/.work/buildroot-2026.02.3/output/build/buildroot-config/zconf.tab.c
+make[1]: Leaving directory '/home/runner/work/dingdong-mini2/dingdong-mini2/.work/buildroot-2026.02.3/support/kconfig'
+#
+# configuration written to /home/runner/work/dingdong-mini2/dingdong-mini2/.work/buildroot-2026.02.3/.config
+#
+make: Leaving directory '/home/runner/work/dingdong-mini2/dingdong-mini2/.work/buildroot-2026.02.3'
+-rw-r--r-- 1 runner runner 5571578 Jan  2 06:50 out/rootfs.cpio.gz

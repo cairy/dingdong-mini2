@@ -1,0 +1,61 @@
+make: Entering directory '/home/runner/work/dingdong-mini2/dingdong-mini2/.work/linux-6.12.98'
+make[1]: Entering directory '/home/runner/work/dingdong-mini2/dingdong-mini2/.work/kbuild'
+  GEN     Makefile
+  HOSTCC  scripts/basic/fixdep
+  HOSTCC  scripts/kconfig/conf.o
+  HOSTCC  scripts/kconfig/confdata.o
+  HOSTCC  scripts/kconfig/expr.o
+  LEX     scripts/kconfig/lexer.lex.c
+  YACC    scripts/kconfig/parser.tab.[ch]
+  HOSTCC  scripts/kconfig/lexer.lex.o
+  HOSTCC  scripts/kconfig/menu.o
+  HOSTCC  scripts/kconfig/parser.tab.o
+  HOSTCC  scripts/kconfig/preprocess.o
+  HOSTCC  scripts/kconfig/symbol.o
+  HOSTCC  scripts/kconfig/util.o
+  HOSTLD  scripts/kconfig/conf
+#
+# configuration written to .config
+#
+make[1]: Leaving directory '/home/runner/work/dingdong-mini2/dingdong-mini2/.work/kbuild'
+make: Leaving directory '/home/runner/work/dingdong-mini2/dingdong-mini2/.work/linux-6.12.98'
+make: Entering directory '/home/runner/work/dingdong-mini2/dingdong-mini2/.work/linux-6.12.98'
+make[1]: Entering directory '/home/runner/work/dingdong-mini2/dingdong-mini2/.work/kbuild'
+  GEN     Makefile
+.config:5529:warning: override: reassigning to symbol CONFIGFS_FS
+.config:5530:warning: override: reassigning to symbol USB_CONFIGFS
+.config:5533:warning: override: reassigning to symbol USB_MUSB_GADGET
+.config:5534:warning: override: reassigning to symbol USB_MUSB_HOST
+.config:5535:warning: override: reassigning to symbol USB_MUSB_DUAL_ROLE
+.config:5538:warning: override: reassigning to symbol MSDOS_PARTITION
+.config:5541:warning: override: reassigning to symbol DRM
+.config:5543:warning: override: reassigning to symbol MEDIA_SUPPORT
+.config:5544:warning: override: reassigning to symbol STAGING
+.config:5545:warning: override: reassigning to symbol CAN
+.config:5546:warning: override: reassigning to symbol ATA
+.config:5547:warning: override: reassigning to symbol SPI
+.config:5548:warning: override: reassigning to symbol RC_CORE
+.config:5549:warning: override: reassigning to symbol NFS_FS
+.config:5550:warning: override: reassigning to symbol ROOT_NFS
+.config:5551:warning: override: reassigning to symbol IP_PNP
+.config:5552:warning: override: reassigning to symbol SUN4I_EMAC
+.config:5553:warning: override: reassigning to symbol STMMAC_ETH
+.config:5554:warning: override: reassigning to symbol TOUCHSCREEN_SUN4I
+.config:5555:warning: override: reassigning to symbol SERIO_SUN4I_PS2
+.config:5556:warning: override: reassigning to symbol USB_EHCI_HCD
+.config:5557:warning: override: reassigning to symbol USB_OHCI_HCD
+.config:5561:warning: override: reassigning to symbol USB_G_SERIAL
+.config:5565:warning: override: reassigning to symbol SND
+.config:5566:warning: override: reassigning to symbol SND_SOC
+.config:5567:warning: override: reassigning to symbol SND_SUN4I_I2S
+.config:5568:warning: override: reassigning to symbol SND_SIMPLE_CARD
+.config:5569:warning: override: reassigning to symbol SND_SOC_SPDIF
+.config:5572:warning: override: reassigning to symbol WLAN
+.config:5573:warning: override: reassigning to symbol WIRELESS
+#
+# configuration written to .config
+#
+make[1]: Leaving directory '/home/runner/work/dingdong-mini2/dingdong-mini2/.work/kbuild'
+make: Leaving directory '/home/runner/work/dingdong-mini2/dingdong-mini2/.work/linux-6.12.98'
+-rw-r--r-- 1 runner runner   22833 Jan  2 06:43 out/sun8i-a33-a1.dtb
+-rwxr-xr-x 1 runner runner 4706048 Jan  2 06:43 out/zImage
