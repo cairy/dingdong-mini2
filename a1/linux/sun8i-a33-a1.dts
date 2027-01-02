@@ -67,6 +67,14 @@
 
 		snd_cpu: simple-audio-card,cpu {
 			sound-dai = <&i2s0>;
+			/*
+			 * Stock sys_config: sample_resolution=16, word_select_size=32.
+			 * 32-bit slots give BCLK = 64*fs (2.8224 MHz at 44.1 kHz), which the
+			 * TAS5731M needs: it feeds MCLK from BCLK (64xFs is the supported
+			 * MCLK=BCLK mode, and 64fs >= the 2.8224 MHz minimum MCLK).
+			 */
+			dai-tdm-slot-num = <2>;
+			dai-tdm-slot-width = <32>;
 		};
 
 		snd_codec: simple-audio-card,codec {
